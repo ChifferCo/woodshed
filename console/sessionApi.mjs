@@ -650,7 +650,7 @@ async function settingsReply(res, session, userSettings, databases, repoSettings
   const ownFiles = await repoSettings?.filesForSession?.(session) ?? {};
   console.log('sessionApi: settings handed out', {
     sessionId: session.id, owner: session.owner, ownFiles: Object.keys(files).filter((k) => files[k] !== null), wholeFiles: Object.keys(ownFiles), database: database?.name ?? null,
-    terminal: userSettings.terminal?.(session.owner) ?? 'tmux', liveChat: userSettings.liveChat?.(session.owner) ?? false,
+    terminal: userSettings.terminal?.(session.owner) ?? 'tmux', liveChat: userSettings.liveChat?.().on ?? false,
   });
   // A Codex session runs on its owner's own sign-in when they saved one, and otherwise on the team's key through /openai.
   const codexAuth = codex ? withheld('codex', await userSettings.codexAuth(session.owner)) : null;
@@ -658,7 +658,7 @@ async function settingsReply(res, session, userSettings, databases, repoSettings
   // What the owner picked on My settings for their agent's terminal (session/agentPane.mjs): a private session's alone.
   const terminal = userSettings.terminal?.(session.owner) ?? 'tmux';
   // Whether Chat shows claude's words as it writes them (session/liveChat).
-  const liveChat = userSettings.liveChat?.(session.owner) ?? false;
+  const liveChat = userSettings.liveChat?.().on ?? false;
   if (own && agentAuth) console.log(`sessionApi: ${own.product} sign-in handed out`, { sessionId: session.id, owner: session.owner, agent: own.id, apiKey: !agentAuth.startsWith('{') });
   else if (own) console.log(`sessionApi: ${own.product} runs on the team key, the owner saved no sign-in`, { sessionId: session.id, owner: session.owner, agent: own.id });
   // What this answer hands out is what the run holds from now on (fleet.rememberCredentials: the first one stands).

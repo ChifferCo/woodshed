@@ -98,14 +98,15 @@ test('a private session gets its own owner\'s settings and Claude token, and a s
   assert.deepEqual(asked, ['octocat', 'mia-dev'], 'each session asked for its own owner, and only its own');
 });
 
-test('a private session gets the terminal and live Chat its own owner picked on My settings, and tmux and off when they picked none', async (t) => {
+test('a private session gets the terminal its own owner picked on My settings, tmux when they picked none, and the console\'s live Chat', async (t) => {
   const sessions = [
     { id: 'bbbbbbbb', status: 'running', token: 'joel-token', owner: 'octocat' },
     { id: 'cccccccc', status: 'running', token: 'mia-token', owner: 'mia-dev' },
   ];
+  let live = true;
   const userSettings = {
     claudeToken: async () => 'sk-ant-x', ownFiles: async () => ({}), gitIdentity: () => null,
-    terminal: (login) => (login === 'octocat' ? 'herdr' : 'tmux'), liveChat: (login) => login === 'octocat',
+    terminal: (login) => (login === 'octocat' ? 'herdr' : 'tmux'), liveChat: () => ({ on: live, by: 'ada', at: null }),
   };
   const handle = createSessionApi({ fleet: { sessions: () => sessions }, tokens: { token: async () => ({}) }, userSettings });
   const server = http.createServer((req, res) => { handle(req, res); });
@@ -114,7 +115,9 @@ test('a private session gets the terminal and live Chat its own owner picked on 
   const { port } = server.address();
   assert.equal((await request(port, { path: '/settings', authorization: 'Bearer joel-token' })).body.terminal, 'herdr');
   assert.equal((await request(port, { path: '/settings', authorization: 'Bearer joel-token' })).body.liveChat, true);
-  assert.equal((await request(port, { path: '/settings', authorization: 'Bearer mia-token' })).body.liveChat, false);
+  assert.equal((await request(port, { path: '/settings', authorization: 'Bearer mia-token' })).body.liveChat, true, 'everyone alike');
+  live = false;
+  assert.equal((await request(port, { path: '/settings', authorization: 'Bearer joel-token' })).body.liveChat, false);
   assert.equal((await request(port, { path: '/settings', authorization: 'Bearer mia-token' })).body.terminal, 'tmux');
 });
 

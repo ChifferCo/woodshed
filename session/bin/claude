@@ -50,7 +50,7 @@ case "${WOODSHED_CLAUDE_AUTH:-}" in
     fi
     CLAUDE_CODE_OAUTH_TOKEN=$(<"$WOODSHED_CLAUDE_TOKEN_FILE")
     export CLAUDE_CODE_OAUTH_TOKEN
-    # Through the session's relay when its owner has Chat show claude's words as it writes them (session/liveChat).
+    # Through the session's relay when the console has Live Chat on (session/liveChat).
     # shellcheck disable=SC1091
     [ -z "${WOODSHED_LIVE_CHAT_PORT:-}" ] || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../liveChat/address.sh"
     ;;

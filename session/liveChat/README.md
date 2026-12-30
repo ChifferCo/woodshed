@@ -18,8 +18,8 @@ the transcript's entries (`unfiled: true`, no `id`) until the transcript holds a
 
 ## Who gets it
 
-Off by default. Each person turns it on for themselves: My settings, **Live Chat**. It reaches their next private Claude
-Code session in the `/settings` answer (`liveChat`). `start.sh` leaves it off, whatever the setting, for another agent,
+Off by default. An admin turns it on for everyone: Console settings, **Live Chat**. It reaches each person's next private
+Claude Code session in the `/settings` answer (`liveChat`). `start.sh` leaves it off, whatever the setting, for another agent,
 for a question, QA run or review, where claude's calls go through the console (a shared or tainted session), and where
 they go through a proxy, which the relay does not speak to: the console's egress proxy (`WOODSHED_EGRESS_PROXY`) or one
 the installation's environment names (`HTTPS_PROXY` and the like). A session that sees production data later has its
@@ -42,7 +42,7 @@ Outside this folder: `session/bin/claude` sources `address.sh`, `session/entrypo
 setting, `session/sessionTranscript.mjs` merges the text (`live`), which `statusd.mjs` and `agents.mjs` pass it, the port
 is reserved (`dockerPorts.mjs`, `shared/reservedNames.mjs`), and the page leaves an unfiled reply out of what a screen
 reader hears (`console/public/chat.js`). The setting is the console's (`userSettings.mjs`, `server.mjs`, `sessionApi.mjs`,
-`public/mySettings.js`).
+`public/consoleSettings.js`).
 
 ## What to know
 
@@ -51,6 +51,8 @@ Measured on Claude Code 2.1.358:
 - Behind an address that is not Anthropic's, claude has no `/remote-control` and no `/ultrareview`. `address.sh` is not
   reached by a claude on a login, so `/woodshed:remote-control`, which signs in and reopens claude, takes that session
   off the relay: Remote Control's own address is back, and Chat is late again.
+- Behind such an address claude also skips its organization's server-managed settings, such as permission rules set in
+  claude.ai. The switch says so.
 - A subagent's calls name it in a header, a command's own calls name no session, and the title's and a web search's offer
   none of claude's own tools: none is copied. A compaction's summary is told by its tag.
 - A relay killed mid-message costs a retry, which claude makes by itself.

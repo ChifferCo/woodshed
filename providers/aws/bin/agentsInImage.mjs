@@ -23,7 +23,7 @@
 // With IN_IMAGE_TERMINAL=herdr the owner's Agent terminal is Herdr (My settings): the session's agent runs in a Herdr
 // terminal, and so do the agents beside it, which the check then looks for with `hc ls` rather than `tmux ls`.
 //
-// With IN_IMAGE_LIVE_CHAT=1 the owner has Live Chat on (session/liveChat): it checks that the start says so, that the
+// With IN_IMAGE_LIVE_CHAT=1 the console has Live Chat on (session/liveChat): it checks that the start says so, that the
 // session's claude and the one beside it have the relay's address and the shell none, and that a killed relay comes back.
 //
 // The checkout's session/ and shared/ are copied over the image's, to try a start change before the image is built.
@@ -118,7 +118,7 @@ function serve(fleet) {
       ownFiles: async () => ({}),
       gitIdentity: () => ({ name: null, email: null }),
       terminal: () => TERMINAL,
-      liveChat: () => LIVE_CHAT,
+      liveChat: () => ({ on: LIVE_CHAT }),
     },
   });
   const server = http.createServer((req, res) => { handle(req, res); });

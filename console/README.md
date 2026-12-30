@@ -652,9 +652,7 @@ The **Agent terminal** row beside it picks what your private sessions run claude
 changed` in the log): **tmux**, the default, or **Herdr**, the session image's pinned herdr-core, whose terminal the
 TUI tab attaches to and your own Herdr can too (session/README.md, "What a container does"). It reaches your next
 private session in the session API's `/settings` answer (`terminal`); shared sessions, reviews, QA runs and questions
-are in tmux whatever it says. The **Live Chat** row under it, off until you turn it on, has Chat show claude's words as it
-writes them in your private Claude Code sessions (`POST /api/my/live-chat {"on": bool}`, `userSettings: live Chat
-changed`, the `/settings` answer's `liveChat`; `session/liveChat/README.md`). `woodshed session new --herdr --parent` sends `herdrParent: true` with the start (and
+are in tmux whatever it says. `woodshed session new --herdr --parent` sends `herdrParent: true` with the start (and
 `session herdr <id> --parent` with the resume), for that run alone: the session runs in Herdr and waits for its agent's
 terminal from the person's own (`WOODSHED_HERDR_PARENT`; session/README.md). Resume asks again, so a session on a project whose repo you can no longer write
 to does not start (403). The form
@@ -2275,6 +2273,11 @@ you out.
   first delivery it drops, and at start `console: GitHub webhooks are switched
   off on Console settings, polling` or `console: Slack questions are switched
   off on Console settings`.
+- **Live Chat** row on Console settings, under This console (`/console-settings#card-live-chat`): whether Chat shows
+  claude's words as it writes them in everyone's private Claude Code sessions (`session/liveChat/README.md`), off until an
+  admin turns it on. `POST /api/console-settings/live-chat` with `{"on": bool}`; each session reads it at its next start,
+  as `liveChat` in the `/settings` answer. Kept in `state.json` under `liveChat`, with who turned it and when; the console
+  logs `userSettings: live Chat changed` with `on` and `by`.
 - **Secrets & webhooks** (`/secrets`, the second tab of Settings): groups of rows that open in place, as on My
   settings (`public/settingsRows.js`), one row per secret. A closed row says what the secret is for, when it last
   changed and whether it is set; open, it has the value behind Show and the form that sets or replaces it. A link to

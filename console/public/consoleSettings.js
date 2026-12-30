@@ -1367,7 +1367,9 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     switchError = null;
     render();
     try {
-      data = { ...data, ...(await W.postJson('/api/console-settings/webhooks', { source, off })) };
+      // The answer first, then the page's data as it is by then: another switch may have saved meanwhile.
+      const saved = await W.postJson('/api/console-settings/webhooks', { source, off });
+      data = { ...data, ...saved };
     } catch (err) {
       switchError = { source, text: err.message };
     }
@@ -1394,6 +1396,42 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
         onclick: () => flipWebhooks(s.source, on),
       }),
       { id: 'card-webhooks' });
+  }
+
+  // Live Chat (session/liveChat), for everyone's private sessions, applied as it is turned.
+  let liveChatBusy = false;
+  let liveChatError = null;
+
+  async function flipLiveChat(on) {
+    if (liveChatBusy) return;
+    liveChatBusy = true;
+    liveChatError = null;
+    render();
+    try {
+      const saved = await W.postJson('/api/console-settings/live-chat', { on });
+      data = { ...data, ...saved };
+    } catch (err) {
+      liveChatError = err.message;
+    }
+    liveChatBusy = false;
+    render();
+  }
+
+  function liveChatLine() {
+    const state = data.liveChat;
+    if (!state) return null;
+    const since = state.at ? ` since ${W.when(state.at)}${state.by && state.by !== 'console' ? `, by ${state.by}` : ''}` : '';
+    return line('Live Chat',
+      [
+        `${state.on ? 'On' : 'Off'}${since}. While it is on, Chat shows Claude\u2019s words as it writes them in everyone\u2019s private Claude Code sessions, from their next start. In those sessions Claude Code skips the settings your organization manages in claude.ai and has no /ultrareview, and Remote Control works once a person signs in with /woodshed:remote-control, which turns this off for that session.`,
+        liveChatError && h('p', { class: 'form-error', role: 'alert', style: 'margin: 4px 0 0' }, liveChatError),
+      ],
+      h('button', {
+        // Never disabled while it saves: with its id, the redraws then keep the focus on it.
+        id: 'live-chat-switch', type: 'button', class: 'switch-ui', role: 'switch', 'aria-checked': String(state.on), 'aria-label': 'Live Chat', 'aria-busy': String(liveChatBusy),
+        onclick: () => flipLiveChat(!state.on),
+      }),
+      { id: 'card-live-chat' });
   }
 
   // Whether a field of the page is being typed in: a draw the person did not ask for would take the caret out of it.
@@ -1433,7 +1471,7 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     }
     // What the console is, the repos it works on, how its sessions run and what they keep, then what it talks to.
     app.replaceChildren(h('div', { class: 'page settings-page' }, life.nav('/console-settings'), head,
-      group({ id: 'set-console', label: 'This console' }, updatesRow(), webhooksLine()),
+      group({ id: 'set-console', label: 'This console' }, updatesRow(), webhooksLine(), liveChatLine()),
       projectsGroup(),
       group({ id: 'card-sessions', label: 'Shared sessions' }, sessionRows()),
       group({ id: 'set-kept', label: 'Kept sessions' }, retentionRow(), dataRow()),
