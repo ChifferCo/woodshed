@@ -1,5 +1,5 @@
 // What a session's status says, and which group it sits in: the word and its dot, whether it waits on its person, what
-// Mine lists and in which zone. Plain functions over a session as GET /api/sessions gives it, with no page around them,
+// Mine and Everyone list and in which zone. Plain functions over a session as GET /api/sessions gives it, with no page around them,
 // so every client that lists sessions says the same of one.
 //
 // One file for the pages (a script that sets `WoodshedSessionStatus`, which common.js takes as its own) and for anything
@@ -159,6 +159,16 @@
     return s.trigger === 'review' || s.trigger === 'qa' || s.trigger === 'workflow';
   }
 
+  /** @returns {boolean}  what the rail's Everyone lists: every shared session, but not a question `login` asked, which is on their Mine alone */
+  function inEveryone(s, login) {
+    return !s.owner && !(isQuestion(s) && inMine(s, login));
+  }
+
+  /** @returns {boolean}  a shared session nobody has, that still has something to do: Unassigned on Everyone */
+  function isUnassigned(s) {
+    return !s.owner && !isQuestion(s) && !isPullCheck(s) && !s.assignee && !['ended', 'merged', 'finished'].includes(group(s));
+  }
+
   /**
    * The sessions the rail lists, its counts included: every one but a review or QA run that ended before the last
    * ended run of its kind on its pull request, whose card holds the result. An earlier run is a commit since moved on.
@@ -185,5 +195,5 @@
     return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} days`;
   }
 
-  return { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, needsYou, mineZone, isPullCheck, latestPullChecks, span, PAUSE_REASON_RE };
+  return { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, inEveryone, needsYou, mineZone, isPullCheck, isUnassigned, latestPullChecks, span, PAUSE_REASON_RE };
 });

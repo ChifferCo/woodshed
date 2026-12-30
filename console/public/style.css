@@ -2029,6 +2029,8 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 /* An agent's reply is read, not scanned: body text a step softer than ink (prose), so bold leads, headings and links
    stand out from it; code a quiet tint with no box; a list nested under an item indented under it. */
 .chat-said { min-width: 0; font-size: 15px; line-height: 1.7; color: var(--prose); overflow-wrap: anywhere; }
+/* What the record keeps of claude's thinking, often all it says before a tool call: quieter than a reply. */
+.chat-thinking { font-size: 13.5px; line-height: 1.6; color: var(--sub); }
 .chat-said > :first-child { margin-top: 0; }
 .chat-said > :last-child { margin-bottom: 0; }
 .chat-said p, .chat-said li, .chat-said blockquote { white-space: pre-line; }

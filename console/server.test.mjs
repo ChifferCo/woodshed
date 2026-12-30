@@ -3518,6 +3518,7 @@ test('a browser signed in to the console signs the desktop app in, through the c
   assert.equal(ask.headers.get('referrer-policy'), 'same-origin', 'no-referrer would make Chrome send the form with Origin: null');
   const askPage = await ask.text();
   assert.match(askPage, /Sign in to the Woodshed app\?/);
+  assert.match(askPage, /The Woodshed app on this device asks to sign in/, 'the app may be on a phone');
   assert.match(askPage, /as <strong>@octo<\/strong>/);
   assert.doesNotMatch(askPage, /woodshed:\/\//);
   assert.match(askPage, /name="login" value="octo"/, 'the form carries the account it names');

@@ -6,7 +6,7 @@
   const { sameLogin, findLogin, uniqueLogins } = window.WoodshedLogins;
   const { setupSteps, setupDone, stepsAfterSetup } = window.WoodshedSetup;
   // The status words and the rail's groups, which other clients of the console share (sessionStatus.cjs).
-  const { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, needsYou, mineZone, isPullCheck, latestPullChecks, span, PAUSE_REASON_RE } = window.WoodshedSessionStatus;
+  const { displayStatus, isLive, isPaused, isResumable, GROUPS, group, isQuestion, askerOf, inMine, inEveryone, needsYou, mineZone, isPullCheck, isUnassigned, latestPullChecks, span, PAUSE_REASON_RE } = window.WoodshedSessionStatus;
   const invite = window.WoodshedInvite;
 
   // What the pages say about where sessions run, in the provider's own words: pageShell's meta tag, from
@@ -231,11 +231,6 @@
       && pr?.state === 'open' && pr.checks?.total > 0 && !pr.checks.fail && !pr.checks.pending && pr.review !== 'changes')
       .map(({ url }) => Number(String(url).slice(own.length)))
       .filter((n) => Number.isInteger(n) && n > 0);
-  }
-
-  /** @returns {boolean}  a shared session nobody has, that still has something to do: Unassigned on Everyone */
-  function isUnassigned(s) {
-    return !s.owner && s.kind !== 'ask' && !isPullCheck(s) && !s.assignee && !['ended', 'merged', 'finished'].includes(group(s));
   }
 
   /** @returns {Array}  who started a session, then → who has it when that is someone else; the Shared page */
@@ -2288,7 +2283,7 @@
     invite, sessionTab, forgetSignedIn, forgetOtherLogins, signingOut, providerWords: PROVIDER_WORDS, consoleName: CONSOLE_NAME, capitalised,
     h, person, personText, displayStatus, isLive, holdsTask, linePlace, lineText, waitsForRetry, waitsForProvider, noRoomWords, techDetail, agentOf, agentTitle, isPrivate, canResumePrivate, canMakeShared, statusBadge, planChip, duration, ref, issueUrl, prNumber, lastLine, fetchSessions, servedPage: () => servedPage, sessionsAnswer, stopButton,
     appUrl, appAction, appButton, runAppAction, notify, menuItem, isRestoredScroll, scrollClosesMenu, appChoices, appChoiceItems, runningAppLabel, setupAppToast, setupAppDialog, serversTitle, nav, settingsTabs, settingsPage, goToSettings, isAdmin, consoleLinks: () => consoleLinks(meNow), userMenuSlot, sharedEmptyText, getJson, postJson, when, errorParts, confirmChange, askText, askChoice, pickedLogins, byQuery, peoplePicker, railFilter,
-    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, isQuestion, askerOf, needsYou, mineZone, greenPulls, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
+    GROUPS, group, setupSteps, setupDone, stepsAfterSetup, setupCard, anyAgentSignIn, blockerCard, sameLogin, uniqueLogins, startedLine, assignedTo, inMine, inEveryone, isQuestion, askerOf, needsYou, mineZone, greenPulls, isPullCheck, latestPullChecks, isUnassigned, ownerTag, productionTag, isResumable, isPaused, PAUSE_REASON_RE, privateStopLine, pausesIn, pausesInShort, ownsLimits, canExtend, extendSession, hoursText, sessionLimitsDialog, deletedIn, ago, keptLine, resumeSharedButton, deleteSharedButton, sharedAction, stopSession, confirmStop, confirmDeleteShared,
     startProgress, waitProgress, clock, prChip, prChips, prMarkLevel, runsWord, hasPrs, shownPrs, prLines, peekView, startedLinks, messageLines, railGroups, groupCounts, asksPerson, pauseLeft, usageBadge, usageOf, machineDetails, planUsageOf, planUsageDetails, fmtBytes,
   };
 })();

@@ -274,6 +274,13 @@ test('the working clock counts from the newest message the person sent', () => {
   assert.equal(chat.elapsed(t0, t0 + 3_780_000), '1h 03m');
 });
 
+test('the agent\'s thinking is an item of its own between tool calls, and the turn goes on after it', () => {
+  const now = Date.parse(at);
+  const entries = [{ role: 'tool', tool: 'Bash', text: 'a', at, id: '1' }, { role: 'event', event: 'thinking', text: 'Now the tests.', at, id: '2' }, { role: 'tool', tool: 'Bash', text: 'b', at, id: '3' }];
+  assert.deepEqual(chat.items(entries).map((i) => [i.kind, i.text]), [['work', undefined], ['thinking', 'Now the tests.'], ['work', undefined]]);
+  assert.equal(chat.midTurn({ entries: entries.slice(0, 2), writtenAt: now - 5_000 }, 0, now), true);
+});
+
 test('a record that moved in the last 90 s and ends on the person or a tool is a turn still running', () => {
   const now = Date.parse(at);
   const rec = (role, ago) => ({ entries: [{ role: 'user', text: 'a' }, { role }], writtenAt: now - ago });

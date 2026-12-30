@@ -71,7 +71,7 @@ function consentPage({ login, challenge, next, consoleName }) {
 <style>${PAGE_STYLE}</style></head>
 <body><main>
   <h1>Sign in to the Woodshed app?</h1>
-  <p>The Woodshed app on this computer asks to sign in to ${escapeHtml(consoleName)} as <strong>@${escapeHtml(login)}</strong>. Sign in only if you just pressed Sign in with GitHub in the app.</p>
+  <p>The Woodshed app on this device asks to sign in to ${escapeHtml(consoleName)} as <strong>@${escapeHtml(login)}</strong>. Sign in only if you just pressed Sign in with GitHub in the app.</p>
   <form method="post" action="/auth/desktop">
     <input type="hidden" name="login" value="${escapeHtml(login)}">
     <input type="hidden" name="challenge" value="${escapeHtml(challenge)}">

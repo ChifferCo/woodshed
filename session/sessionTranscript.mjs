@@ -7,9 +7,9 @@
 // Each is read from its end and shaped the same way: what the person asked, what the agent said, and a line for each
 // tool it ran, marked `error` when the run failed.
 // An edit carries what it changed, a small bounded diff (transcriptDiff.mjs), for the Chat to show each turn's changes.
-// Thinking and tool output are left out: the terminal shows those, and the Diff view the whole branch. The console's Chat tab draws the
-// conversation from this, and asks again with `since` (the last answer's writtenAt): an agent that wrote nothing since
-// costs a stat, not a read.
+// Tool output is left out: the terminal shows it, and the Diff view the whole branch. So is thinking, but for the words
+// claude's transcript keeps of it. The console's Chat tab draws the conversation from this, and asks again with `since`
+// (the last answer's writtenAt): an agent that wrote nothing since costs a stat, not a read.
 
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -40,7 +40,7 @@ export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
 
 /**
  * @typedef {{role: 'user'|'assistant'|'tool'|'event', text: string, tool?: string, error?: true, denied?: string, diffs?: object[],
- *   plan?: string, planCut?: true, answered?: true, event?: 'compacted', command?: true, unfiled?: true, at: string|null, id?: string}} Entry
+ *   plan?: string, planCut?: true, answered?: true, event?: 'compacted'|'thinking', command?: true, unfiled?: true, at: string|null, id?: string}} Entry
  *   unfiled: claude is writing it and its transcript does not hold it yet (liveChat/liveText.mjs); it has no id.
  *   id: what the entry is in the agent's record, the same on every read (numbered, openCodeEntries): where its line
  *   starts, in bytes, and its order in the line past the first (`1048576`, `1048576.2`); OpenCode's, its message
@@ -48,7 +48,8 @@ export const MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024;
  *   denied: on codex's interrupt note, the command whose approval was refused. diffs: what an edit changed, file by
  *   file (transcriptDiff.mjs); an edit that failed has none. plan: claude's ExitPlanMode's plan, answered once
  *   approved (error once refused). event: something that happened to the conversation itself, `compacted` when claude
- *   summed up what came before to go on (a console from before events leaves them out). command: a slash command
+ *   summed up what came before to go on, `thinking` for what claude's transcript keeps of its thinking, in `text`: often
+ *   all it said before a tool call (a console from before an event leaves it out). command: a slash command
  *   the person typed, as claude's record wraps one, never a message that only starts with a slash.
  */
 
@@ -224,6 +225,8 @@ export function parseClaudeTranscript(text, { partial = false, root, base = null
         }
         if (r.type === 'user' && NOT_TYPED.test(block.text)) continue;
         entries.push({ role: r.type, text: cut(block.text.trim(), r.type), at });
+      } else if (block?.type === 'thinking' && r.type === 'assistant' && typeof block.thinking === 'string' && block.thinking.trim()) {
+        entries.push({ role: 'event', event: 'thinking', text: cut(block.thinking.trim()), at });
       } else if (block?.type === 'tool_use' && r.type === 'assistant') {
         const entry = { role: 'tool', tool: String(block.name || 'tool'), text: toolLine(block.input), at };
         const questions = askedQuestions(block);

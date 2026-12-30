@@ -521,7 +521,7 @@ test('GET /transcript ends with the message claude is writing, from the relay\'s
   const dir = path.join(home, '.claude', 'projects', repo.replace(/[/.]/g, '-'));
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(path.join(dir, 'abc.jsonl'), JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Fix it' }] } }));
-  await fs.writeFile(path.join(home, 'abc.json'), JSON.stringify({ id: 'msg_1', session: 'abc', at: Date.now(), done: false, blocks: ['Fixing'] }));
+  await fs.writeFile(path.join(home, 'abc.json'), JSON.stringify({ id: 'msg_1', session: 'abc', at: Date.now(), done: false, blocks: [{ type: 'text', text: 'Fixing' }] }));
   const { entries } = (await call('GET', '/transcript')).body;
   assert.deepEqual(entries.map((e) => [e.text, e.unfiled ?? false]), [['Fix it', false], ['Fixing', true]]);
 });
@@ -1812,7 +1812,7 @@ test('an agent beside the session\'s own starts in its own tmux session, and its
   const records = path.join(dir, '.claude', 'projects', repo.replace(/[/.]/g, '-'));
   await fs.mkdir(records, { recursive: true });
   await fs.writeFile(path.join(records, `${id}.jsonl`), JSON.stringify({ type: 'user', message: { role: 'user', content: 'Look' } }));
-  await fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify({ id: 'msg_2', session: id, at: Date.now(), done: false, blocks: ['Looking'] }));
+  await fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify({ id: 'msg_2', session: id, at: Date.now(), done: false, blocks: [{ type: 'text', text: 'Looking' }] }));
   assert.deepEqual((await call('GET', '/agents/agent-2/transcript', 'sess')).body.entries.map((e) => [e.text, e.unfiled ?? false]), [['Look', false], ['Looking', true]]);
 
   assert.deepEqual((await call('POST', '/agents/agent-2/stop', 'sess', '{}')).body, { stopped: 'agent-2' });

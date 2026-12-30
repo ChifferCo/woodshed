@@ -14,6 +14,8 @@ const quiet = { log() {}, warn() {} };
 const event = (o) => `event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`;
 const START = event({ type: 'message_start', message: { id: 'msg_1' } });
 const say = (text, index = 1) => event({ type: 'content_block_delta', index, delta: { type: 'text_delta', text } });
+const think = (thinking, index = 0) => event({ type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking } });
+const text = (...texts) => texts.map((t) => ({ type: 'text', text: t }));
 const STOP = event({ type: 'message_stop' });
 const TURN = { stream: true, tools: [{ name: 'Bash', input_schema: {} }], messages: [] };
 
@@ -52,7 +54,7 @@ test('a turn goes to Anthropic and back as it was, and its text is copied as it 
   assert.equal(await res.text(), START + say('One') + say(' two') + STOP);
   assert.deepEqual([calls[0].method, calls[0].url, calls[0].headers.authorization, calls[0].headers.host], ['POST', '/v1/messages?beta=true', 'Bearer made-up', new URL(upstream).host]);
   assert.deepEqual(JSON.parse(calls[0].body), TURN);
-  assert.deepEqual(messages.map((m) => [m.id, m.session, m.blocks, m.done]), [['msg_1', 's1', ['One'], false], ['msg_1', 's1', ['One two'], false], ['msg_1', 's1', ['One two'], true]]);
+  assert.deepEqual(messages.map((m) => [m.id, m.session, m.blocks, m.done]), [['msg_1', 's1', text('One'), false], ['msg_1', 's1', text('One two'), false], ['msg_1', 's1', text('One two'), true]]);
   assert.ok(!JSON.stringify(messages).includes('made-up'));
 });
 
@@ -68,6 +70,9 @@ test('a subagent, a command\'s own call, the title, a web search and a compactio
   const summary = await relayTo(t, stream(START, say('<sum'), say('mary>1. '), STOP));
   await (await summary.post(TURN)).text();
   assert.deepEqual(summary.messages, []);
+  const thought = await relayTo(t, stream(START, think('Summing up'), say('<summary>1. '), STOP));
+  await (await thought.post(TURN)).text();
+  assert.deepEqual(thought.messages.at(-1).blocks, [], 'its thinking is taken back once its tag is seen');
 });
 
 test('an error of Anthropic\'s, a broken stream, and Anthropic not reached all reach claude as they are', async (t) => {
@@ -94,9 +99,22 @@ test('claude hanging up ends the call to Anthropic', async (t) => {
   await gone;
 });
 
+test('what claude says as thinking before a tool call is copied, and thinking with no words is not', () => {
+  const seen = [];
+  const read = createStreamReader({ session: 's1', onMessage: (m) => seen.push(m) });
+  const open = (type, index) => event({ type: 'content_block_start', index, content_block: { type, [type]: '' } });
+  read(Buffer.from(START + open('thinking', 0) + think('') + open('thinking', 1) + think('I will', 1)));
+  assert.deepEqual(seen.map((m) => m.blocks), [[{ type: 'thinking', text: 'I will' }]]);
+  read(Buffer.from(think(' run it.', 1) + open('text', 2) + say('Running.', 2) + STOP));
+  assert.deepEqual(seen[0].blocks, [{ type: 'thinking', text: 'I will' }], 'one told stays as it was');
+  assert.deepEqual(seen.at(-1).blocks, [{ type: 'thinking', text: 'I will run it.' }, { type: 'text', text: 'Running.' }]);
+  assert.deepEqual(unfiledEntries({ message: seen.at(-1) }, { buf: Buffer.alloc(0), entries: [] }).map((e) => [e.role, e.event, e.text, e.unfiled]),
+    [['event', 'thinking', 'I will run it.', true], ['assistant', undefined, 'Running.', true]]);
+});
+
 test('a character cut between two chunks is whole', () => {
   const seen = [];
-  const read = createStreamReader({ session: 's1', onMessage: (m) => seen.push(m.blocks[0]) });
+  const read = createStreamReader({ session: 's1', onMessage: (m) => seen.push(m.blocks[0].text) });
   const bytes = Buffer.from(START + say('né → ✓'));
   for (const byte of bytes) read(Buffer.from([byte]));
   assert.deepEqual(seen, ['né → ✓']);
@@ -110,7 +128,7 @@ test('Chat has the message being written until the transcript holds it, and none
   fs.mkdirSync(live);
   const file = (o) => fs.appendFileSync(transcript, `${JSON.stringify({ timestamp: new Date().toISOString(), ...o })}\n`);
   const read = (since) => readSessionTranscript({ agent: 'claude', claudeDir: dir, codexHome: dir, live, ...(since && { since }) });
-  const write = (o, session = 's1') => fs.writeFileSync(path.join(live, `${session}.json`), JSON.stringify({ id: 'msg_1', at: Date.now(), blocks: ['One', 'Two'], done: false, ...o }));
+  const write = (o, session = 's1') => fs.writeFileSync(path.join(live, `${session}.json`), JSON.stringify({ id: 'msg_1', at: Date.now(), blocks: text('One', 'Two'), done: false, ...o }));
   file({ type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'Go' } });
   const before = await read();
   assert.equal((await read(before.writtenAt)).unchanged, true);
@@ -124,7 +142,7 @@ test('Chat has the message being written until the transcript holds it, and none
   write({ id: 'msg_2' }, 'another');
   assert.equal((await read()).entries.length, 2);
   // As long as a filed reply is kept, and no longer.
-  write({ id: 'msg_4', at: Date.now(), blocks: ['x'.repeat(MAX_REPLY + 10)] });
+  write({ id: 'msg_4', at: Date.now(), blocks: text('x'.repeat(MAX_REPLY + 10)) });
   assert.equal((await read()).entries.at(-1).text.length, MAX_REPLY + 1);
   // Cut short: the transcript has something newer, and never this.
   write({ id: 'msg_3', at: Date.now() - 500 });
@@ -141,7 +159,7 @@ test('a message filed as Chat reads is shown from the transcript, not left as th
   fs.mkdirSync(live);
   const file = (o) => fs.appendFileSync(transcript, `${JSON.stringify({ timestamp: new Date().toISOString(), ...o })}\n`);
   file({ type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'Go' } });
-  fs.writeFileSync(path.join(live, 's1.json'), JSON.stringify({ id: 'msg_1', at: Date.now(), blocks: ['One'], done: true }));
+  fs.writeFileSync(path.join(live, 's1.json'), JSON.stringify({ id: 'msg_1', at: Date.now(), blocks: text('One'), done: true }));
   const readFileSync = fs.readFileSync.bind(fs);
   // claude files the message just as the live file is read.
   t.mock.method(fs, 'readFileSync', (name, ...rest) => {
