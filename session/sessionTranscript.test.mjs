@@ -27,9 +27,22 @@ const CLAUDE = [
   line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [{ type: 'text', text: 'Done: both fixed.' }] } }),
 ].join('\n');
 
+test('the thinking claude\'s transcript keeps in words is an entry of its own, never the agent\'s reply, and none without words', () => {
+  const said = (content) => line({ type: 'assistant', timestamp: at, message: { role: 'assistant', content: [content] } });
+  assert.deepEqual(parseClaudeTranscript([
+    said({ type: 'thinking', thinking: '', signature: 's' }),
+    said({ type: 'thinking', thinking: 'I\'ll run the tests first.\n', signature: 's' }),
+    said({ type: 'tool_use', name: 'Bash', input: { command: 'npm test' } }),
+  ].join('\n')), [
+    { role: 'event', event: 'thinking', text: 'I\'ll run the tests first.', at },
+    { role: 'tool', tool: 'Bash', text: 'npm test', at },
+  ]);
+});
+
 test('a claude transcript keeps what was asked, said and run, in order', () => {
   assert.deepEqual(parseClaudeTranscript(CLAUDE), [
     { role: 'user', text: 'Fix the login bug', at },
+    { role: 'event', event: 'thinking', text: 'hmm', at },
     { role: 'assistant', text: 'Looking at it.', at },
     { role: 'tool', tool: 'Bash', text: 'Run the tests', at },
     { role: 'tool', tool: 'Read', text: '/work/app/login.js', at },

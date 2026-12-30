@@ -12,7 +12,8 @@ claude <────> relay.mjs <────> api.anthropic.com
 transcript ──────────────────────────────────┘                       once the message is over
 ```
 
-The relay passes each call on as it is and keeps the text of the message being written. `GET /transcript` puts it after
+The relay passes each call on as it is and keeps the text of the message being written, and the words claude gives of its
+thinking: a line it says before a tool call can come as those, with no text at all. `GET /transcript` puts it after
 the transcript's entries (`unfiled: true`, no `id`) until the transcript holds a line with the same message id.
 
 ## Who gets it
