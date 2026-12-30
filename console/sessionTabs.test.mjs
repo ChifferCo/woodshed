@@ -19,9 +19,9 @@ test('a session reopens on the tab it was last left on, and the address wins ove
   const memory = tabs.memory(store, 'octocat');
   assert.equal(memory.asked('aaaa1111', null), null, 'nothing kept yet: the page decides (TUI, or Review for a review)');
   memory.remember('aaaa1111', 'review');
-  memory.remember('bbbb2222', 'diff');
+  memory.remember('bbbb2222', 'applog');
   assert.equal(memory.asked('aaaa1111', null), 'review', 'back from another session through the rail');
-  assert.equal(memory.asked('bbbb2222', null), 'diff');
+  assert.equal(memory.asked('bbbb2222', null), 'applog');
   assert.equal(memory.asked('aaaa1111', 'tui'), 'tui', '?tab=agent asks for TUI itself');
   assert.equal(memory.asked('aaaa1111', 'terminal'), 'terminal');
   assert.equal(memory.asked(null, null), null, 'not a session page');
@@ -48,7 +48,7 @@ test('storage that is broken, missing or throws keeps nothing and breaks nothing
   ]) {
     const memory = tabs.memory(store, 'octocat');
     assert.equal(memory.asked('aaaa1111', null), null);
-    memory.remember('aaaa1111', 'diff');
+    memory.remember('aaaa1111', 'applog');
   }
 });
 
@@ -59,23 +59,22 @@ test('a tab the page does not know is Chat, the default, and agent is TUI\'s old
   assert.equal(tabs.known('tui'), 'tui');
   assert.equal(tabs.known('agent'), 'tui', 'an old link, or a tab remembered before the rename');
   for (const name of [null, undefined, '', 'nonsense', '__proto__', 'constructor']) assert.equal(tabs.known(name), 'chat');
+  assert.equal(tabs.known('diff'), 'review', 'a view Review had beside it, in an old link or memory');
   // A tab remembered as agent before the rename reads as TUI.
   const store = storage({ [tabs.KEY]: JSON.stringify({ login: 'octocat', tabs: { aaaa1111: 'agent' } }) });
   assert.equal(tabs.memory(store, 'octocat').asked('aaaa1111', null, null), 'tui');
 });
 
-test('a remembered tab the session cannot show now falls back to its pair\'s other view, else TUI', () => {
+test('a remembered tab the session cannot show now falls back to TUI, or Terminal to its App log', () => {
   const running = { status: 'running', branch: 'woodshed/x' };
   const stopped = { status: 'stopped', branch: 'woodshed/x' };
-  assert.equal(tabs.shown('diff', running, true), 'diff');
-  assert.equal(tabs.shown('diff', stopped, true), 'review', 'a stopped session has no checkout to diff: Review shows what it pushed');
-  assert.equal(tabs.shown('diff', { status: 'stopped' }, true), 'tui', 'nor a branch to review');
-  assert.equal(tabs.shown('diff', { status: 'starting', branch: 'woodshed/x' }, true), 'tui', 'starting: TUI until Diff can show');
+  assert.equal(tabs.shown('applog', running, true), 'applog');
+  assert.equal(tabs.shown('applog', { status: 'starting', branch: 'woodshed/x' }, true), 'tui', 'starting: TUI until the log can show');
   assert.equal(tabs.shown('applog', stopped, true), 'tui');
-  assert.equal(tabs.shown('diff', { ...running, kind: 'ask' }, true), 'tui', 'a question has no diff');
+  assert.equal(tabs.shown('applog', { ...running, kind: 'ask' }, true), 'tui', 'a question runs no app');
   assert.equal(tabs.shown('review', stopped, false), 'review', 'a stopped session with a branch keeps its review');
-  assert.equal(tabs.shown('review', { status: 'running' }, true), 'diff', 'no branch: Review\'s other view, as the bar\'s tab opens');
-  assert.equal(tabs.shown('review', { status: 'stopped' }, true), 'tui', 'no branch and no checkout to diff');
+  assert.equal(tabs.shown('review', { status: 'running' }, true), 'review', 'no branch yet: the running checkout is what it reviews');
+  assert.equal(tabs.shown('review', { status: 'stopped' }, true), 'tui', 'no branch and no running checkout');
   assert.equal(tabs.shown('review', { status: 'running', kind: 'ask' }, true), 'tui', 'a question has neither');
   assert.equal(tabs.shown('terminal', running, false), 'applog', 'no shell: Terminal\'s other view, as the bar\'s tab opens');
   assert.equal(tabs.shown('terminal', stopped, false), 'tui', 'no shell and no app running');
@@ -85,15 +84,15 @@ test('a remembered tab the session cannot show now falls back to its pair\'s oth
 test('a tab the kept snapshot cannot show is held until the route\'s lookup answers, then shown if it can be', () => {
   const starting = { status: 'starting', branch: 'woodshed/x' };
   const running = { status: 'running', branch: 'woodshed/x' };
-  // A reload of ?tab=diff: the rail draws from the snapshot kept in the browser tab, where the session was starting.
-  let at = tabs.settle({ tab: 'diff', held: null, pending: true, s: starting, hasShell: true });
-  assert.deepEqual(at, { tab: 'tui', held: 'diff', fellBack: false }, 'TUI meanwhile, Diff held, nothing rewritten');
+  // A reload of ?tab=applog: the rail draws from the snapshot kept in the browser tab, where the session was starting.
+  let at = tabs.settle({ tab: 'applog', held: null, pending: true, s: starting, hasShell: true });
+  assert.deepEqual(at, { tab: 'tui', held: 'applog', fellBack: false }, 'TUI meanwhile, App log held, nothing rewritten');
   // Another render before the answer (a timer, the rail) keeps holding it.
   at = tabs.settle({ tab: at.tab, held: at.held, pending: true, s: starting, hasShell: true });
-  assert.deepEqual(at, { tab: 'tui', held: 'diff', fellBack: false });
-  // The answer: the session runs, so Diff shows.
+  assert.deepEqual(at, { tab: 'tui', held: 'applog', fellBack: false });
+  // The answer: the session runs, so App log shows.
   at = tabs.settle({ tab: at.tab, held: at.held, pending: false, s: running, hasShell: true });
-  assert.deepEqual(at, { tab: 'diff', held: null, fellBack: false });
+  assert.deepEqual(at, { tab: 'applog', held: null, fellBack: false });
 });
 
 test('once the route\'s lookup answers, a tab the session cannot show falls back for good', () => {
@@ -107,26 +106,24 @@ test('once the route\'s lookup answers, a tab the session cannot show falls back
     { tab: 'review', held: null, fellBack: false });
   assert.deepEqual(tabs.settle({ tab: 'applog', held: null, pending: false, s: stopped, hasShell: false }),
     { tab: 'tui', held: null, fellBack: true }, 'with the answer in, at once');
-  assert.deepEqual(tabs.settle({ tab: 'diff', held: null, pending: false, s: stopped, hasShell: false }),
-    { tab: 'review', held: null, fellBack: true }, 'Diff of a stopped session falls back to Review, its pair');
 });
 
 test('a failed lookup confirms nothing: the tab stays held until one answers', () => {
   const starting = { status: 'starting', branch: 'woodshed/x' };
   const running = { status: 'running', branch: 'woodshed/x' };
   // The previous page's list has the session starting; the lookup fails, so the page renders that list again, pending.
-  let at = tabs.settle({ tab: 'diff', held: null, pending: true, s: starting, hasShell: true });
+  let at = tabs.settle({ tab: 'applog', held: null, pending: true, s: starting, hasShell: true });
   at = tabs.settle({ tab: at.tab, held: at.held, pending: true, s: starting, hasShell: true });
-  assert.deepEqual(at, { tab: 'tui', held: 'diff', fellBack: false }, 'nothing erased on the failure');
+  assert.deepEqual(at, { tab: 'tui', held: 'applog', fellBack: false }, 'nothing erased on the failure');
   at = tabs.settle({ tab: at.tab, held: at.held, pending: false, s: running, hasShell: true });
-  assert.deepEqual(at, { tab: 'diff', held: null, fellBack: false }, 'the retry that answers shows Diff');
+  assert.deepEqual(at, { tab: 'applog', held: null, fellBack: false }, 'the retry that answers shows App log');
 });
 
 test('clicking the tab already showing is a choice when it stands in for another', () => {
   assert.equal(tabs.picks({ tab: 'tui', next: 'review', held: null, landOnReview: false }), true, 'another tab');
   assert.equal(tabs.picks({ tab: 'tui', next: 'tui', held: null, landOnReview: false }), false, 'nothing to change');
-  assert.equal(tabs.picks({ tab: 'tui', next: 'tui', held: 'diff', landOnReview: false }), true,
-    'TUI while Diff is held for the lookup: TUI replaces it');
+  assert.equal(tabs.picks({ tab: 'tui', next: 'tui', held: 'applog', landOnReview: false }), true,
+    'TUI while App log is held for the lookup: TUI replaces it');
   assert.equal(tabs.picks({ tab: 'tui', next: 'tui', held: null, landOnReview: true }), true,
     'TUI on a starting review-only session: it no longer switches to Review once it runs');
 });
@@ -152,10 +149,10 @@ test('out of order answers never confirm a fallback on the older state', () => {
   const order = tabs.lookups();
   const opening = order.start();
   const poll = order.start();
-  // The poll's answer (running) lands first: Diff shows.
-  let at = tabs.settle({ tab: 'tui', held: 'diff', pending: !order.fresh(poll), s: running, hasShell: true });
-  assert.deepEqual(at, { tab: 'diff', held: null, fellBack: false });
-  // The opening one (starting) lands after: dropped, so the page renders nothing new from it and Diff stands.
+  // The poll's answer (running) lands first: App log shows.
+  let at = tabs.settle({ tab: 'tui', held: 'applog', pending: !order.fresh(poll), s: running, hasShell: true });
+  assert.deepEqual(at, { tab: 'applog', held: null, fellBack: false });
+  // The opening one (starting) lands after: dropped, so the page renders nothing new from it and App log stands.
   assert.equal(order.fresh(opening), false);
 });
 
@@ -174,19 +171,19 @@ test('a newer lookup that failed does not make an older answer stale', () => {
 
 test('Back to an entry gives the tab it showed, over what the session was left on since', () => {
   const memory = tabs.memory(storage(), 'octocat');
-  // On TUI at the bare /s/<id>; the palette's Open the diff pushes ?tab=diff, which is remembered.
-  memory.remember('aaaa1111', 'diff');
+  // On TUI at the bare /s/<id>; the palette's Open the app log pushes ?tab=applog, which is remembered.
+  memory.remember('aaaa1111', 'applog');
   assert.equal(memory.asked('aaaa1111', null, 'tui'), 'tui', 'Back: the entry left on TUI');
-  assert.equal(memory.asked('aaaa1111', 'diff', 'tui'), 'diff', 'the address wins over the entry');
-  assert.equal(memory.asked('aaaa1111', null, null), 'diff', 'a new entry (the rail) has none: the memory');
-  assert.equal(memory.asked(null, null, 'diff'), null, 'not a session page');
+  assert.equal(memory.asked('aaaa1111', 'applog', 'tui'), 'applog', 'the address wins over the entry');
+  assert.equal(memory.asked('aaaa1111', null, null), 'applog', 'a new entry (the rail) has none: the memory');
+  assert.equal(memory.asked(null, null, 'applog'), null, 'not a session page');
 });
 
 test('an entry keeps the tab it shows, and none while a review-only session is still to land on Review', () => {
-  assert.equal(tabs.leftOn({ tab: 'diff', held: null, reviewPending: false }), 'diff');
+  assert.equal(tabs.leftOn({ tab: 'applog', held: null, reviewPending: false }), 'applog');
   assert.equal(tabs.leftOn({ tab: 'tui', held: null, reviewPending: false }), 'tui',
-    'a regular session on TUI, picked or not: Back after Open the diff comes back to TUI');
-  assert.equal(tabs.leftOn({ tab: 'tui', held: 'diff', reviewPending: false }), 'diff', 'the held tab, not its stand-in');
+    'a regular session on TUI, picked or not: Back after Open the app log comes back to TUI');
+  assert.equal(tabs.leftOn({ tab: 'tui', held: 'applog', reviewPending: false }), 'applog', 'the held tab, not its stand-in');
   assert.equal(tabs.leftOn({ tab: 'tui', held: null, reviewPending: true }), tabs.LANDS_ON_REVIEW,
     'a starting review-only session: coming back lands it on Review once it runs, as TUI was not picked');
   // Back to that entry asks for nothing, so the page lands it on Review again.
@@ -195,10 +192,10 @@ test('an entry keeps the tab it shows, and none while a review-only session is s
 
 test('Forward to a visit left by Back gives the tab it showed, though a later pick changed the memory', () => {
   // Nothing kept. Visit A (TUI, stamped as drawn), B, A again (TUI, stamped as drawn); Back twice to the first A,
-  // which picks Diff; Forward twice to the second A.
+  // which picks App log; Forward twice to the second A.
   const memory = tabs.memory(storage(), 'octocat');
   const secondVisit = tabs.leftOn({ tab: 'tui', held: null, reviewPending: false });
-  memory.remember('aaaa1111', 'diff');
+  memory.remember('aaaa1111', 'applog');
   assert.equal(memory.asked('aaaa1111', null, secondVisit), 'tui');
 });
 
@@ -212,7 +209,7 @@ test('once sign-out starts, a page still answering writes nothing back', () => {
   out = true;
   // A lookup lands before the sign-out answer and a fallback remembers TUI.
   memory.remember('aaaa1111', 'tui');
-  memory.remember('bbbb2222', 'diff');
+  memory.remember('bbbb2222', 'applog');
   assert.equal(store.items[tabs.KEY], undefined, "the former person's sessions are not put back");
 });
 
@@ -223,14 +220,14 @@ test("Back to a review-only visit still to land on Review lands it, though a lat
   const firstVisit = tabs.leftOn({ tab: 'tui', held: null, reviewPending: true });
   memory.remember('aaaa1111', 'tui');
   assert.equal(memory.asked('aaaa1111', null, firstVisit), null, 'nothing asked: the page lands it on Review');
-  assert.equal(memory.asked('aaaa1111', 'diff', firstVisit), 'diff', 'an address with a tab still wins');
+  assert.equal(memory.asked('aaaa1111', 'applog', firstVisit), 'applog', 'an address with a tab still wins');
   assert.equal(memory.asked('aaaa1111', null, null), 'tui', 'a new entry (the rail) gets the memory');
 });
 
 test('an entry left before its session was drawn keeps no tab, so Back lands a review-only session on Review', () => {
   // A bare link to a review-only session the cached list lacks; another session clicked before the lookup answers.
   assert.equal(tabs.leftOn({ tab: 'tui', held: null, reviewPending: false, drawn: false }), null, 'nothing stamped');
-  assert.equal(tabs.leftOn({ tab: 'tui', held: 'diff', reviewPending: false, drawn: false }), null);
+  assert.equal(tabs.leftOn({ tab: 'tui', held: 'applog', reviewPending: false, drawn: false }), null);
   // Back to it: no entry tab and nothing remembered, so nothing is asked and the page lands it on Review once it runs.
   assert.equal(tabs.memory(storage(), 'octocat').asked('aaaa1111', null, null), null);
 });
@@ -242,7 +239,7 @@ test("another login's tabs, left by a Sign out in another browser tab, are delet
   tabs.memory(store, 'bob');
   assert.equal(store.items[tabs.KEY], undefined, "Alice's private session ids are gone, not just unread");
   // The same login's tabs stay.
-  tabs.memory(store, 'bob').remember('bbbb2222', 'diff');
+  tabs.memory(store, 'bob').remember('bbbb2222', 'applog');
   tabs.memory(store, 'bob');
   assert.match(store.items[tabs.KEY], /bbbb2222/);
 });
@@ -255,14 +252,14 @@ test('a lookup that answers for another login than the page was drawn for is an 
 });
 
 test("a history entry's tab is read back only by the login that drew it", () => {
-  // Alice leaves a shared session on TUI at its bare address; Bob signs in in the same browser tab, picks Diff on
+  // Alice leaves a shared session on TUI at its bare address; Bob signs in in the same browser tab, picks App log on
   // a later visit, then goes Back to Alice's entry.
   const alices = tabs.withEntryTab(null, 'tui', 'alice');
   assert.equal(tabs.entryTab(alices, 'alice'), 'tui');
   assert.equal(tabs.entryTab(alices, 'bob'), null, "Bob's Back does not take Alice's entry as his choice");
   const bobs = tabs.memory(storage(), 'bob');
-  bobs.remember('aaaa1111', 'diff');
-  assert.equal(bobs.asked('aaaa1111', null, tabs.entryTab(alices, 'bob')), 'diff', "so Bob's own Diff stands");
+  bobs.remember('aaaa1111', 'applog');
+  assert.equal(bobs.asked('aaaa1111', null, tabs.entryTab(alices, 'bob')), 'applog', "so Bob's own App log stands");
   // Older entries kept no login: read by nobody.
   assert.equal(tabs.entryTab({ tab: 'review' }, 'bob'), null);
   assert.equal(tabs.entryTab(null, 'bob'), null);
@@ -273,15 +270,15 @@ test("on another login's entry, only the ?tab it arrived with still asks", () =>
   const written = { tab: 'review', login: 'alice', linkedTab: tabs.linkedTab(null, null) };
   assert.equal(tabs.addressTab(written, 'bob', 'review'), null, "Bob's Back: Alice's choice, not a link");
   const bobs = tabs.memory(storage(), 'bob');
-  bobs.remember('aaaa1111', 'diff');
-  assert.equal(bobs.asked('aaaa1111', tabs.addressTab(written, 'bob', 'review'), tabs.entryTab(written, 'bob')), 'diff');
+  bobs.remember('aaaa1111', 'applog');
+  assert.equal(bobs.asked('aaaa1111', tabs.addressTab(written, 'bob', 'review'), tabs.entryTab(written, 'bob')), 'applog');
   // Alice followed a link to ?tab=review: a deep link still opens Review for whoever comes back to it.
   const linked = { tab: 'review', login: 'alice', linkedTab: tabs.linkedTab(null, 'review') };
   assert.equal(tabs.addressTab(linked, 'bob', 'review'), 'review');
-  // Alice followed a link to ?tab=diff, then picked Review (the address says review now): Bob still gets the link.
-  const linkedThenPicked = { tab: 'review', login: 'alice', linkedTab: 'diff' };
-  assert.equal(tabs.addressTab(linkedThenPicked, 'bob', 'review'), 'diff');
-  assert.equal(tabs.addressTab(linkedThenPicked, 'bob', null), 'diff', 'or picked TUI, which drops ?tab');
+  // Alice followed a link to ?tab=applog, then picked Review (the address says review now): Bob still gets the link.
+  const linkedThenPicked = { tab: 'review', login: 'alice', linkedTab: 'applog' };
+  assert.equal(tabs.addressTab(linkedThenPicked, 'bob', 'review'), 'applog');
+  assert.equal(tabs.addressTab(linkedThenPicked, 'bob', null), 'applog', 'or picked TUI, which drops ?tab');
   // The reader's own entries, new ones and older pages' always count as their address says.
   assert.equal(tabs.addressTab(linkedThenPicked, 'alice', 'review'), 'review');
   assert.equal(tabs.addressTab(written, 'alice', 'review'), 'review');
@@ -289,17 +286,17 @@ test("on another login's entry, only the ?tab it arrived with still asks", () =>
   assert.equal(tabs.addressTab({ tab: 'review' }, 'bob', 'review'), 'review');
   assert.equal(tabs.addressTab(written, 'bob', null), null);
   // An entry keeps the ?tab it arrived with.
-  assert.equal(tabs.linkedTab({ linkedTab: 'review', tab: 'diff' }, 'diff'), 'review');
-  assert.equal(tabs.linkedTab({ tab: 'diff' }, 'diff'), null);
+  assert.equal(tabs.linkedTab({ linkedTab: 'review', tab: 'applog' }, 'applog'), 'review');
+  assert.equal(tabs.linkedTab({ tab: 'applog' }, 'applog'), null);
 });
 
 test('the memory takes the tab a session is left on, not one an address arrived with', () => {
   const bobs = tabs.memory(storage(), 'bob');
-  bobs.remember('aaaa1111', 'diff');
+  bobs.remember('aaaa1111', 'applog');
   // Bob comes back through sign-in to /s/aaaa1111?tab=review (Alice's tab, carried through the server's redirect).
   // The page shows Review; arriving remembers nothing.
   assert.equal(bobs.asked('aaaa1111', 'review', null), 'review');
-  assert.equal(bobs.asked('aaaa1111', null, null), 'diff', 'his own Diff still stands');
+  assert.equal(bobs.asked('aaaa1111', null, null), 'applog', 'his own App log still stands');
   // He leaves the session while it shows Review: now it is his.
   const left = tabs.leaving({ tab: 'review', held: null, reviewPending: false, drawn: true });
   assert.equal(left, 'review');
@@ -308,35 +305,35 @@ test('the memory takes the tab a session is left on, not one an address arrived 
   // Left before it was drawn, or a review-only session still to land on Review: nothing to remember.
   assert.equal(tabs.leaving({ tab: 'tui', held: null, reviewPending: false, drawn: false }), null);
   assert.equal(tabs.leaving({ tab: 'tui', held: null, reviewPending: true, drawn: true }), null);
-  // Left while a link's Diff waits for the lookup (TUI standing in): Diff never showed, so the memory keeps its own.
-  assert.equal(tabs.leaving({ tab: 'tui', held: 'diff', reviewPending: false, drawn: true }), null, 'a held tab never showed');
-  assert.equal(tabs.leftOn({ tab: 'tui', held: 'diff', reviewPending: false, drawn: true }), 'diff', 'its entry keeps it for Back');
+  // Left while a link's App log waits for the lookup (TUI standing in): App log never showed, so the memory keeps its own.
+  assert.equal(tabs.leaving({ tab: 'tui', held: 'applog', reviewPending: false, drawn: true }), null, 'a held tab never showed');
+  assert.equal(tabs.leftOn({ tab: 'tui', held: 'applog', reviewPending: false, drawn: true }), 'applog', 'its entry keeps it for Back');
 });
 
 test('a fallback corrects the memory only when the memory holds the tab that cannot show', () => {
-  // Diff remembered; reloaded before the lookup, so the entry asked Diff; the session turns out stopped.
-  assert.equal(tabs.correctsMemory('diff', 'diff'), true, 'TUI replaces the remembered Diff, so a fresh visit does not try it again');
-  // Review remembered; a link asked Diff on the stopped session: the memory keeps Review.
-  assert.equal(tabs.correctsMemory('review', 'diff'), false);
-  assert.equal(tabs.correctsMemory(null, 'diff'), false, 'nothing remembered, nothing to correct');
+  // App log remembered; reloaded before the lookup, so the entry asked App log; the session turns out stopped.
+  assert.equal(tabs.correctsMemory('applog', 'applog'), true, 'TUI replaces the remembered App log, so a fresh visit does not try it again');
+  // Review remembered; a link asked App log on the stopped session: the memory keeps Review.
+  assert.equal(tabs.correctsMemory('review', 'applog'), false);
+  assert.equal(tabs.correctsMemory(null, 'applog'), false, 'nothing remembered, nothing to correct');
 });
 
 test("a page going away puts its tab aside; the next page keeps it unless it is a reload of that visit", () => {
-  // Review remembered; a Diff link opened; the page goes away on Diff.
+  // Review remembered; a App log link opened; the page goes away on App log.
   let store = storage();
   tabs.memory(store, 'local').remember('aaaa1111', 'review');
-  tabs.stashLeaving(store, 'local', 'aaaa1111', 'diff');
+  tabs.stashLeaving(store, 'local', 'aaaa1111', 'applog');
   // A reload of the visit: nothing is kept, the memory stays Review.
   assert.equal(tabs.takeLeaving(store, 'local', true), null);
   assert.equal(tabs.memory(store, 'local').asked('aaaa1111', null, null), 'review');
   assert.equal(store.items[tabs.LEAVING_KEY], undefined, 'taken once');
   // Left for My settings and back: kept.
-  tabs.stashLeaving(store, 'local', 'aaaa1111', 'diff');
-  assert.deepEqual(tabs.takeLeaving(store, 'local', false), { id: 'aaaa1111', tab: 'diff' });
+  tabs.stashLeaving(store, 'local', 'aaaa1111', 'applog');
+  assert.deepEqual(tabs.takeLeaving(store, 'local', false), { id: 'aaaa1111', tab: 'applog' });
   assert.equal(tabs.takeLeaving(store, 'local', false), null, 'only once');
   // Another login's, or something that is not a tab, is dropped.
   store = storage();
-  tabs.stashLeaving(store, 'alice', 'aaaa1111', 'diff');
+  tabs.stashLeaving(store, 'alice', 'aaaa1111', 'applog');
   assert.equal(tabs.takeLeaving(store, 'bob', false), null);
   store = storage({ [tabs.LEAVING_KEY]: '{"login":"bob","id":"aaaa1111","tab":"__proto__"}' });
   assert.equal(tabs.takeLeaving(store, 'bob', false), null);
@@ -344,35 +341,35 @@ test("a page going away puts its tab aside; the next page keeps it unless it is 
 
 test("this login's own entry shows the tab it showed, over the link its address keeps", () => {
   const memory = tabs.memory(storage(), 'local');
-  memory.remember('aaaa1111', 'diff');
+  memory.remember('aaaa1111', 'applog');
   // Opened through ?tab=review, TUI picked: the address keeps the link, the entry says TUI. A reload shows TUI.
   assert.equal(tabs.ask(memory, 'aaaa1111', 'review', 'tui'), 'tui');
   // A new entry (a link followed, the way back through sign-in) has no state: its address asks.
   assert.equal(tabs.ask(memory, 'aaaa1111', 'review', null), 'review');
   // No address, no entry: the memory.
-  assert.equal(tabs.ask(memory, 'aaaa1111', null, null), 'diff');
+  assert.equal(tabs.ask(memory, 'aaaa1111', null, null), 'applog');
   // An entry still to land on Review asks for nothing.
   assert.equal(tabs.ask(memory, 'aaaa1111', null, tabs.LANDS_ON_REVIEW), null);
 });
 
 test('an action naming the address showing opens its tab again when another tab was picked since', () => {
-  // ?tab=agent (Resume), Diff picked: the address still says agent. Open the agent asks for that very address.
-  assert.equal(tabs.opensAgain({ sameAddress: true, sameSession: true, asked: 'tui', showing: 'diff' }), true);
-  // ?tab=diff link, Review picked, Open the diff.
-  assert.equal(tabs.opensAgain({ sameAddress: true, sameSession: true, asked: 'diff', showing: 'review' }), true);
+  // ?tab=agent (Resume), App log picked: the address still says agent. Open the agent asks for that very address.
+  assert.equal(tabs.opensAgain({ sameAddress: true, sameSession: true, asked: 'tui', showing: 'applog' }), true);
+  // ?tab=applog link, Review picked, Open the app log.
+  assert.equal(tabs.opensAgain({ sameAddress: true, sameSession: true, asked: 'applog', showing: 'review' }), true);
   // Already showing it: nothing to do, as before.
   assert.equal(tabs.opensAgain({ sameAddress: true, sameSession: true, asked: 'tui', showing: 'tui' }), false);
   // Another address is a new entry anyway; no ?tab asks for nothing.
-  assert.equal(tabs.opensAgain({ sameAddress: false, sameSession: true, asked: 'diff', showing: 'review' }), false);
+  assert.equal(tabs.opensAgain({ sameAddress: false, sameSession: true, asked: 'applog', showing: 'review' }), false);
   assert.equal(tabs.opensAgain({ sameAddress: true, sameSession: true, asked: null, showing: 'review' }), false);
-  assert.equal(tabs.opensAgain({ sameAddress: true, sameSession: false, asked: 'diff', showing: 'review' }), false);
+  assert.equal(tabs.opensAgain({ sameAddress: true, sameSession: false, asked: 'applog', showing: 'review' }), false);
 });
 
 test('a page kept from earlier writes over nothing another page changed since', () => {
   const store = storage();
   // Session A's page, then My settings, then a fresh shell page that moves session B to Review.
   const pageA = tabs.memory(store, 'local');
-  pageA.remember('aaaa1111', 'diff');
+  pageA.remember('aaaa1111', 'applog');
   const fresh = tabs.memory(store, 'local');
   fresh.remember('bbbb2222', 'review');
   // Back to A's page, restored from the back-forward cache with its start not run again: it picks TUI on A.

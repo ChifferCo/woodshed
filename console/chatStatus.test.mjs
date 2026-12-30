@@ -59,7 +59,7 @@ function load() {
     fetch: () => new Promise(() => {}), setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {},
   };
   vm.runInNewContext(source, context);
-  return W.createChat({ openTerminal() {}, openDiff() {} });
+  return W.createChat({ openTerminal() {}, openReview() {} });
 }
 
 test('Working with no turn start known yet reads Working, with no clock and no null', () => {

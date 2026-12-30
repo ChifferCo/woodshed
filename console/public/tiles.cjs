@@ -15,7 +15,9 @@
   const MAX_TEXT = 120;
   const ID_RE = /^[0-9a-f]{8}$/;
   // The tabs a tile may open on: the ones a session's ?tab names (sessionTabs.cjs).
-  const TABS = new Set(['chat', 'tui', 'terminal', 'applog', 'review', 'diff']);
+  const TABS = new Set(['chat', 'tui', 'terminal', 'applog', 'review']);
+  // A view Review had beside it, in a layout or a link kept from then.
+  const TAB_ALIASES = { diff: 'review' };
   // A divider moves no further than this towards either edge, so no tile is dragged to nothing.
   const MIN_RATIO = 0.15;
 
@@ -24,7 +26,10 @@
   /** @typedef {Leaf|Split} Node */
 
   const isSplit = (node) => Boolean(node && node.dir);
-  const leaf = (id, tab = null) => ({ id, tab: TABS.has(tab) ? tab : null });
+  const leaf = (id, asked = null) => {
+    const tab = Object.hasOwn(TAB_ALIASES, asked ?? '') ? TAB_ALIASES[asked] : asked;
+    return { id, tab: TABS.has(tab) ? tab : null };
+  };
 
   /**
    * Reads `?tiles=`. Strict: anything that is not a tree of at most four tiles, each split exactly two halves, is null,

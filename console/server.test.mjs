@@ -283,36 +283,6 @@ test('a public repo\'s QA video plays with no sign-in at its run\'s secret name,
   assert.equal(asked.length, 3);
 });
 
-test('the Diff tab\'s read goes to the running session\'s statusd, with its token, and a stopped session is refused', async (t) => {
-  const asked = [];
-  const statusd = http.createServer((req, res) => {
-    asked.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, base: 'master', files: [] }));
-  });
-  const statusPort = await listen(statusd);
-  t.after(() => statusd.close());
-  const running = { id: '0a1b2c3d', status: 'running', title: 't', token: 'tok', endpoint: { host: '127.0.0.1', termPort: 1, statusPort } };
-  const stopped = { id: '1b2c3d4e', status: 'stopped', title: 's', token: 'tok2' };
-  const fleet = { sessions: () => [running, stopped], find: (id) => [running, stopped].find((s) => s.id === id) ?? null, stop: async () => {} };
-  const config = {
-    host: '127.0.0.1', publicUrl: 'https://console.example', extraHosts: [], repo: 'o/r', label: 'woodshed',
-    maxRunning: 5, limits: { idleMs: 1, lifetimeMs: 1 },
-  };
-  const handle = createHandler({ config, fleet });
-  const server = http.createServer((req, res) => { handle(req, res); });
-  const port = await listen(server);
-  t.after(() => server.close());
-
-  const res = await fetch(`http://127.0.0.1:${port}/api/sessions/0a1b2c3d/diff`);
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, base: 'master', files: [] });
-  assert.deepEqual(asked, [{ method: 'GET', url: '/diff', authorization: 'Bearer tok' }]);
-  assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/1b2c3d4e/diff`)).status, 409);
-  assert.equal((await fetch(`http://127.0.0.1:${port}/api/sessions/ffffffff/diff`)).status, 404);
-  assert.equal(asked.length, 1, 'nothing asked for a stopped or unknown session');
-});
-
 test('the transcript a phone scrolls is read from the running session\'s statusd, with only a number for its limit', async (t) => {
   const asked = [];
   const statusd = http.createServer((req, res) => {
@@ -690,7 +660,7 @@ test('with sign-in always required, no route but sign-in\'s own answers a signed
     t.after(() => server.close());
     const write = { host: 'console.example', 'x-woodshed': '1', origin: 'https://console.example', 'content-type': 'application/json' };
 
-    const gets = ['/', '/s/0a1b2c3d', '/events', '/secrets', '/api/sessions', '/api/sessions/0a1b2c3d/review', '/api/sessions/0a1b2c3d/diff',
+    const gets = ['/', '/s/0a1b2c3d', '/events', '/secrets', '/api/sessions', '/api/sessions/0a1b2c3d/review', '/api/sessions/0a1b2c3d/applog',
       '/api/webhook-events', '/api/secrets', '/api/webhook/deliveries', '/term/0a1b2c3d/', '/term/0a1b2c3d/token', '/shell/0a1b2c3d/',
       '/redis/0a1b2c3d/', '/pg/0a1b2c3d/', '/mongo/0a1b2c3d/', '/auth/app?id=0a1b2c3d&next=/', '/nope'];
     for (const path of gets) {
@@ -1161,7 +1131,7 @@ test('a teammate gets the unknown-id answer on every route of someone\'s private
     { method: 'POST', path: '/api/sessions/ID/extend' }, { method: 'POST', path: '/api/sessions/ID/limits' },
     { method: 'POST', path: '/api/sessions/ID/upload?name=a.png' }, { path: '/api/sessions/ID/image?path=shot.png' }, { method: 'POST', path: '/api/sessions/ID/scroll' },
     { method: 'POST', path: '/api/sessions/ID/send' }, { method: 'POST', path: '/api/sessions/ID/interrupt' }, { method: 'POST', path: '/api/sessions/ID/answer' }, { path: '/api/sessions/ID/prompt' },
-    { path: '/api/sessions/ID/applog' }, { path: '/api/sessions/ID/diff' }, { path: '/api/sessions/ID/transcript' }, { method: 'POST', path: '/api/sessions/ID/review/diff' }, { path: '/api/sessions/ID/review/analysis' },
+    { path: '/api/sessions/ID/applog' }, { path: '/api/sessions/ID/transcript' }, { method: 'POST', path: '/api/sessions/ID/review/diff' }, { path: '/api/sessions/ID/review/analysis' },
     { method: 'POST', path: '/api/sessions/ID/review/chat' }, { path: '/api/sessions/ID/review/answer/0123456789abcdef' },
     { path: '/api/sessions/ID/github/draft' }, { method: 'POST', path: '/api/sessions/ID/github/merge' }, { method: 'POST', path: '/api/sessions/ID/github/comment' },
     { path: '/workflows', host: 'ID.console.example' }, { method: 'POST', path: '/api-proxy/x', host: 'ID.console.example' },

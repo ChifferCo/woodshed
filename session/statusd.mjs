@@ -3,8 +3,6 @@
 //   GET  /status      what claude is doing, its last message, the branch, its head and its PR, and what the
 //                     container uses (usage.mjs), and how much of the owner's plan is used (planUsage.mjs, codexPlanUsage.mjs, grokPlanUsage.mjs)
 //   GET  /applog      the end of the app's logs: its start, the backend's and the frontend's
-//   GET  /diff        the checkout against its merge base with the default branch, uncommitted work included, as one
-//                     plain unified diff (sessionDiff.mjs)
 //   /shed-review/...   the Review tab: the shed's own review page and server (reviewShed/), reached through the console's
 //                     /review and /reviews/claude-<id>/...
 //   POST /send        {"text": "...", "agentOnly"?: true} typed into the agent's pane, then Enter, only at its prompt
@@ -99,7 +97,6 @@ import { agentPane } from './agentPane.mjs';
 import { MAX_QUESTION, Refusal, answerApproval, answerQuestions, capturePrompt, composerEmpty, composerText, draftInBox, readPrompt, typeMessage, typingSteps } from './panePrompt.mjs';
 import { createReviewHost } from './reviewShed/host.mjs';
 import { createCodeEditor } from './codeEditor.mjs';
-import { readSessionDiff } from './sessionDiff.mjs';
 import { ENTRY_ID, antigravityRecord, ownClaudeTranscript, readSessionTranscript } from './sessionTranscript.mjs';
 import { fitConversation } from '../shared/savedConversation.mjs';
 import { ENGINE_NAMES, viewersOf } from '../shared/databases/index.mjs';
@@ -2364,10 +2361,6 @@ async function handle(req, res) {
   }
   if (route === 'POST /upload') return uploadReply(req, res);
   if (route === 'GET /applog') return reply(res, 200, await appLogs());
-  if (route === 'GET /diff') {
-    const diff = await readSessionDiff({ repoDir: REPO_DIR });
-    return diff.ok ? reply(res, 200, diff) : reply(res, diff.status, { error: diff.error });
-  }
   if (route === 'GET /transcript') {
     const { error, limit, since, before } = transcriptQuery(req);
     if (error) return reply(res, 400, { error });

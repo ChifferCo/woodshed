@@ -6,7 +6,7 @@
 //     Write's content (a new file's lines, or "rewrote the file" when its result says it updated one).
 //   codex: apply_patch's input, the `*** Begin Patch` format, which carries the hunks: a custom tool call, a shell call
 //     of `apply_patch`, or a patch run inside a codex 0.16x `exec` script.
-// Files a shell command changed (`sed -i`, a code generator) are in no record: the Chat says so, and the Diff tab has
+// Files a shell command changed (`sed -i`, a code generator) are in no record: the Chat says so, and the Review tab has
 // them. Every diff is bounded: its lines are cut at MAX_LINE_CHARS, an edit at MAX_EDIT_LINES, and one answer's
 // diffs at MAX_ANSWER_BYTES, newest kept, older ones keeping only their file and counts.
 

@@ -117,7 +117,7 @@
     <pre class="lines"><span class="h">@@ -11,3 +11,3 @@</span><span> // How long each retry waits.</span><span class="de">-const BACKOFF_MS = [2_000, 4_000, 8_000];</span><span class="ad">+const BACKOFF_MS = [5_000, 15_000, 45_000];</span></pre></div>
    <div class="file"><div class="fsum"><span class="p"><span class="dir">docs/</span><b>retries.md</b></span><span class="tag">new</span><span class="cnt"><span class="a">+3</span> <span class="d">−0</span></span></div></div>
   </div>
-  <p class="dfoot">Commands may have changed files too: see the <span class="link">Diff tab</span>.</p></div>
+  <p class="dfoot">Commands may have changed files too: see the <span class="link">Review tab</span>.</p></div>
  <div class="said"><p><b>Why it fails:</b> the first retry lands while the console is away, in <a href="#">example-org/example-repo#128</a>.</p>
   <ul><li><b>A deploy stops the console</b> for a few seconds. It drops:<ul><li>webhook deliveries;</li><li>a session's <code>/progress</code> calls.</li></ul></li><li>The retry gives up after the fifth try.</li></ul>
   <p>The backoff is in <code>webhookDispatch.mjs</code>:</p>

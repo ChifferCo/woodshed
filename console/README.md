@@ -57,8 +57,8 @@ to everyone with Sessions from GitHub, and a private one cannot be assigned. On 
 the issue, a hand over or Unassign takes off the person the console put there, and someone GitHub already had assigned
 stays (`console/issueTracking.mjs`). The console's colors, type and rail rules are written down in `console/designSystem/` (tokens, usage rules and component cards); `console/designSystem.test.mjs` fails when its colors differ from `style.css`. `/s/<id>` opens on the tab the session belongs to, with the shed's session pane: a bar
 with **Chat**, **TUI**, **Terminal** and **Review** tabs, the title, status, issue,
-branch and PR, and the session's buttons. Terminal and Review each hold two views, picked under a small switch beside
-the tabs while one shows: **Shell** or **App log**, and **Review** or **Diff**; each tab opens the one last open. On the
+branch and PR, and the session's buttons. Terminal holds two views, picked under a small switch beside
+the tabs while it shows: **Shell** or **App log**; the tab opens the one last open. On the
 right: **Invite** (below), one meter for the plan and the machine, **Open ▾** (the editor and the databases' viewers),
 the app's button and **Stop**. As the bar narrows the session's name keeps its room: the meter goes first unless
 something runs high, then Invite, then Details, Open and the PR chip fold into **⋯**, and on a bar narrower still the
@@ -88,15 +88,8 @@ whose it is: **My repo settings** and **My session timeouts** are yours; Setting
   environment. It runs in its own tmux session, `shell`, through a second ttyd
   on 7684 at `/shell/<id>/`, behind the same sign-in and owner checks as the
   TUI's.
-- **Diff**, while the session runs, is what its checkout changes against its merge base with the default branch, uncommitted
-  and untracked work included, as plain git diff: no analysis and no GitHub. It is read when the tab opens and on
-  **Read again**, never on a timer. A file past the review parser's line caps, or past 2 MB of hunks in all, shows
-  its counts only. statusd's `GET /diff`
-  (`session/sessionDiff.mjs`) builds it with the review's own `worktreeDiff` and `parseUnifiedDiff`, and answers in
-  the shape of `console/review.mjs`'s `shapeReview`, so the page draws it with the stopped Review tab's code. Once the
-  session stops, Review shows what it pushed.
-- `?tab=terminal` opens on Terminal's Shell, `?tab=applog` on its App log, `?tab=review` on Review and `?tab=diff` on
-  Review's Diff.
+- `?tab=terminal` opens on Terminal's Shell, `?tab=applog` on its App log, and `?tab=review` on Review, as
+  does `?tab=diff` in a link from when Review had a Diff view beside it.
   With no `?tab`, as from the rail, a session opens on the tab it was last left on in that browser tab
   (`public/sessionTabs.cjs`: sessionStorage, read only by the login that picked it and dropped at sign-out), and on
   one it was never left on, the person's default view: Chat or TUI, one for a desktop and one for a phone (under
@@ -107,9 +100,8 @@ whose it is: **My repo settings** and **My session timeouts** are yours; Setting
   (the entry's tab wins over its address), and an address only ever carries a link's tab, kept as it came after a pick
   or a fallback (it goes through sign-in as it came, and a ?tab nobody linked to never reaches someone else).
   `?tab=chat` asks for Chat itself, as Open the chat does; a tab remembered as `agent` before TUI's rename
-  opens TUI. A tab the session cannot show now opens the other view of its pair where that one can show, as the bar's
-  tab does (Diff once it stopped opens Review, Terminal with no shell App log), and TUI otherwise; a remembered one is
-  then remembered as the tab it opened. Until the route's lookup answers, the list may be the kept snapshot's, so the tab is held and tried again first.
+  opens TUI. Terminal in a running session with no shell opens App log, as the bar's tab does, and any other tab
+  the session cannot show now opens TUI; a remembered one is then remembered as the tab it opened. Until the route's lookup answers, the list may be the kept snapshot's, so the tab is held and tried again first.
 
 Both terminals stay connected while another tab shows. A session started from an
 image without the second ttyd has Terminal greyed out.
@@ -176,10 +168,10 @@ right; the agent's replies are Markdown, read into a tree and built as DOM nodes
 and mailto links (`public/chatThread.cjs`); each run of tool calls between them is one work log, summed up in a line
 (`Ran 3 commands, edited 2 files`, `1 failed`) that folds open to the calls, open while it is the turn still running.
 Under a turn's last work log that edited a file, **Changed N files** lists what the turn's edits changed, a row a file
-with its `+N −M`, each folding open to its hunks in the Diff tab's colours, built from the edits the record carries
+with its `+N −M`, each folding open to its hunks in the colours of a stopped session's Review, built from the edits the record carries
 (statusd's `GET /transcript` gives each edit a small diff: session/README.md). It is open while the turn runs and folded
 once it is over. Files a command changed (`sed -i`, a generator) are in no record: a turn that ran one says so, with a
-link to the **Diff** tab, which has the whole branch.
+link to the **Review** tab, which has the whole branch.
 The composer under it sends with Enter (Shift+Enter is a new line; on a phone Return is a new line and the arrow
 sends), takes files from **📎**, a paste or a drop (to `/tmp/uploads`, their paths added to the message), dictation
 where the browser has it, and keeps its draft with the phone's message box. A message shows as sent until the record

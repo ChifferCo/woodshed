@@ -93,7 +93,7 @@ function load({ hangPrompt = false, promptAnswer = { prompt: null }, promptLater
     setInterval: () => 0, clearInterval() {},
   };
   vm.runInNewContext(source, context);
-  const chat = W.createChat({ openTerminal() {}, openDiff() {} });
+  const chat = W.createChat({ openTerminal() {}, openReview() {} });
   // Fires every timer of that length now waiting (a read's schedule is 0, 1500 or 5000; its timeout 30000).
   const fire = async (ms) => {
     for (const [id, t] of [...timers]) {

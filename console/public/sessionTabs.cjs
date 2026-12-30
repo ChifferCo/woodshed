@@ -15,10 +15,10 @@
   // in common.js drop it at sign-out with the rest).
   const LEAVING_KEY = 'woodshed-session-leaving';
   // Chat, the conversation, is the default; TUI is the agent's own live terminal, and the others are the plain shell,
-  // the review, the diff and the app's logs (common.js's sessionTab names the same). `agent` is TUI's old name: an old
-  // link, or a tab remembered before the rename, still means it.
-  const TABS = ['chat', 'tui', 'terminal', 'review', 'diff', 'applog'];
-  const ALIASES = { agent: 'tui' };
+  // the review and the app's logs (common.js's sessionTab names the same). `agent` is TUI's old name, and `diff` a view
+  // Review had beside it: an old link, or a tab remembered then, still opens the tab that has it now.
+  const TABS = ['chat', 'tui', 'terminal', 'review', 'applog'];
+  const ALIASES = { agent: 'tui', diff: 'review' };
   // What a history entry keeps for a review-only session still to land on its Review: no tab was picked there, and
   // coming back to it lands it on Review, whatever the session was left on since (leftOn, memory's asked).
   const LANDS_ON_REVIEW = 'lands-on-review';
@@ -30,9 +30,9 @@
   }
 
   /**
-   * The tab a session can show now: Review needs a branch, Terminal a shell, Diff and App log a running coding session.
-   * Terminal and Review each hold two views on the bar (session.js, TAB_GROUPS), and one it cannot show falls back to the
-   * other of its pair first, as a click on the bar's tab does; anything else falls back to TUI. Chat on a session that is
+   * The tab a session can show now: Review needs a branch or a running coding session's checkout, Terminal a shell, App
+   * log a running coding session. Terminal holds two views on the bar (session.js, TAB_GROUPS): with no shell it falls
+   * back to the App log first, as a click on the bar's tab does; anything else falls back to TUI. Chat on a session that is
    * not running is not a fallback: the page draws its start or how it ended there (session.js, viewOf) and Chat comes
    * back once it runs.
    * @param {string} tab
@@ -41,11 +41,8 @@
    */
   function shown(tab, s, hasShell) {
     const live = s.status === 'running' && s.kind !== 'ask';
-    if (tab === 'review' && !s.branch) return live ? 'diff' : 'tui';
+    if (tab === 'review' && !s.branch && !live) return 'tui';
     if (tab === 'terminal' && !hasShell) return live ? 'applog' : 'tui';
-    // Once it has ended, what it pushed is in Review. One still starting shows TUI meanwhile: Diff comes once it runs.
-    const ended = !['queued', 'starting', 'running'].includes(s.status);
-    if (tab === 'diff' && !live) return ended && s.branch ? 'review' : 'tui';
     if (tab === 'applog' && !live) return 'tui';
     return tab;
   }

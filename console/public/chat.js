@@ -183,7 +183,7 @@
   // each. `redraw()` draws them again once they changed. `marksRun(run, {toggled})`, when given, draws each run of marks
   // between two items itself, as {sig, build} specs: Home folds the routine ones (home.js, activityOf), and calls
   // `toggled(opening)` when the person opens or closes one, as a work log does, so the chat stops following its foot.
-  function createChat({ openTerminal, openDiff, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true, marks = () => [], marksRun = null }) {
+  function createChat({ openTerminal, openReview, ended: endedFoot = () => null, placeholder = (agent) => `Message ${agent}`, focusOnShow = true, marks = () => [], marksRun = null }) {
     let session = null;
     // The last answer for the shown session: { id, agent, entries, partial, writtenAt }.
     let record = null;
@@ -987,8 +987,8 @@
 
     // What a turn changed (chatThread.cjs turnChanges), under its last work log that edited a file: a line with the
     // files and counts, open while the turn runs and folded once it is over, then a row a file, each folding open to
-    // its edits' hunks, drawn in the Diff tab's own classes (rv-file, rv-diff). The record holds what the agent's edit
-    // tools changed, never what a command did: a turn that ran one says so, and the Diff tab has the whole branch.
+    // its edits' hunks, drawn in a stopped session's Review's own classes (rv-file, rv-diff). The record holds what the agent's edit
+    // tools changed, never what a command did: a turn that ran one says so, and the Review tab has the whole branch.
     const STATUS = { add: 'new', delete: 'deleted', rewrite: 'rewritten' };
     function diffLines(hunks) {
       return hunks.flatMap((hunk) => [
@@ -1003,9 +1003,9 @@
       const hunks = f.edits.flatMap((e) => e.hunks);
       const notes = [
         f.edits.some((e) => e.all) && 'Replaced every occurrence in the file.',
-        f.edits.some((e) => e.rewrite) && 'Rewrote the whole file: its old lines are not in the record, the Diff tab has them.',
+        f.edits.some((e) => e.rewrite) && 'Rewrote the whole file: its old lines are not in the record, the Review tab has them.',
         f.op === 'delete' && !hunks.length && 'Deleted the file.',
-        f.cut && 'Cut here to keep the chat light: the Diff tab has the whole change.',
+        f.cut && 'Cut here to keep the chat light: the Review tab has the whole change.',
       ].filter(Boolean);
       const details = h('details', { class: 'rv-file chat-diff-file', open: folds.get(key) || null },
         h('summary', { onclick: () => { const opening = !details.open; folds.set(key, opening); toggledDetails(opening); } },
@@ -1031,7 +1031,7 @@
         h('div', { class: 'chat-diff-files' }, changes.files.map((f) => changedFile(f, changes))),
         h('p', { class: 'chat-diff-foot' },
           changes.commands ? 'Commands may have changed files too: see the ' : 'This turn\'s edits. The whole branch is on the ',
-          h('button', { type: 'button', class: 'chat-link', onclick: openDiff }, 'Diff tab'), '.'));
+          h('button', { type: 'button', class: 'chat-link', onclick: openReview }, 'Review tab'), '.'));
       return details;
     }
 

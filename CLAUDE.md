@@ -1222,11 +1222,6 @@ URL on top of each env file's Repo settings values
   GitHub` on My settings must have been done before the session started. A
   session from an image before `session/reviewShed/` 404s for the page. Its state
   is under `/tmp/woodshed-reviews`.
-- **The Diff tab says it could not read the diff, or misses a change.** statusd logs `statusd: diff read` with the
-  file count, `aheadBy`, `uncommitted`, `bytes`, `tooLarge` (files shown with counts only) and `baseFetched`, or `statusd: diff not read` with the
-  reason; the console logs `console: statusd unreachable` with `path: '/diff'`. `baseFetched: false` means the default branch
-  could not be fetched, so the diff is against the copy of it the checkout already had. A file `.gitignore` names never
-  shows. A session from an image before `session/sessionDiff.mjs` answers 404.
 - **The App log tab is empty.** statusd's `GET /applog` reads
   `/tmp/woodshed-app.log` and the project file's `app.logs` in the session; the tab says `Nothing logged yet` until Start app ran.
 - **New session does not offer Grok Build or OpenCode, or a session of one fails at start.** Each is offered
@@ -1437,7 +1432,7 @@ fails it. `/s/c0ffee11` is running with a live TUI where ttyd and tmux are on th
 session): `devTerminalSession.mjs` runs them on `session/tmux.conf` over a made-up conversation, for find, copy, links
 and scrolling back, with a second ttyd on a shell for its Terminal tab. `/s/beadfeed?tab=review` is running with a Review tab that works: `devReviewSession.mjs` answers it with
 the shed's real review page over a made-up change it commits to a scratch repo, with an analysis already written. Its
-chat and Re-review run `claude` when one is on the PATH. Its terminal, Diff and app go nowhere. `/s/abbaabba` is running on a project with two apps behind the real statusd,
+chat and Re-review run `claude` when one is on the PATH. Its terminal and app go nowhere. `/s/abbaabba` is running on a project with two apps behind the real statusd,
 whose checkout has three branches with a pull request each (one checked out, one pushed and left, one in a git
 worktree) behind a stand-in `gh`: its card shows a chip for each (`devAppsSession.mjs`). Add a session to
 `devConsole.mjs` to cover another state.

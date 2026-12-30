@@ -2444,9 +2444,9 @@
   forgetOtherLogins(document.querySelector?.('meta[name="woodshed-login"]')?.content ?? null);
 
   // A session page's tabs, by their ?tab= name. Chat, the default, has none. `agent` is TUI's name from before it was
-  // renamed: an old link, a bookmark or a Needs you button made then still opens it.
-  const SESSION_TABS = ['tui', 'terminal', 'review', 'diff', 'applog'];
-  const TAB_ALIASES = { agent: 'tui' };
+  // renamed, and `diff` a view Review had beside it: an old link, a bookmark or a Needs you button still opens the tab.
+  const SESSION_TABS = ['tui', 'terminal', 'review', 'applog'];
+  const TAB_ALIASES = { agent: 'tui', diff: 'review' };
   /** @returns {string}  the tab a ?tab= value opens: one of SESSION_TABS, or 'chat' for none or one it does not know */
   function sessionTab(asked) {
     const name = TAB_ALIASES[asked] ?? asked;

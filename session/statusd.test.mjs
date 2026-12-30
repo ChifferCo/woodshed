@@ -477,23 +477,6 @@ function listeningOn(port) {
   });
 }
 
-test('GET /diff answers the checkout against master with the token only, uncommitted work included', async (t) => {
-  const { repo, git, call } = await statusdWithApp(t, { app: false, env: { DEFAULT_BRANCH: 'master' } });
-  // The checkout's first commit stands for master; no origin answers the fetch, so the one it has is used.
-  await git('update-ref', 'refs/remotes/origin/master', 'HEAD');
-  await fs.writeFile(path.join(repo, 'new.txt'), 'hello\n');
-
-  assert.equal((await call('GET', '/diff', 'wrong')).status, 401);
-  const { status, body } = await call('GET', '/diff');
-  assert.equal(status, 200);
-  assert.equal(body.base, 'master');
-  assert.equal(body.baseFetched, false);
-  assert.equal(body.uncommitted, true);
-  assert.deepEqual(body.files.map((f) => [f.path, f.status, f.additions]), [['new.txt', 'added', 1], ['scripts/serve.sh', 'added', 2]]);
-  assert.equal(body.files[0].patch, '@@ -0,0 +1 @@\n+hello');
-  assert.equal((await git('status', '--porcelain')).stdout.includes('A '), false, 'nothing was staged');
-});
-
 test('GET /transcript answers the newest entries of claude\'s transcript for the repo, with the token only', async (t) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-home-'));
   t.after(() => fs.rm(home, { recursive: true, force: true }));

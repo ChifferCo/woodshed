@@ -26,9 +26,13 @@ test('?tab=agent, the TUI tab\'s old name, opens the TUI tab', () => {
   assert.equal(W.sessionTab('agent'), 'tui');
 });
 
+test('?tab=diff, a view Review had beside it, opens Review', () => {
+  assert.equal(common().sessionTab('diff'), 'review');
+});
+
 test('each other tab opens itself, and none or one it does not know opens Chat', () => {
   const W = common();
-  for (const name of ['terminal', 'review', 'diff', 'applog']) assert.equal(W.sessionTab(name), name);
+  for (const name of ['terminal', 'review', 'applog']) assert.equal(W.sessionTab(name), name);
   for (const asked of [null, '', 'chat', 'Agent', 'TUI', 'nope', 'constructor', 'toString']) assert.equal(W.sessionTab(asked), 'chat', String(asked));
 });
 

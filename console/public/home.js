@@ -800,7 +800,7 @@
     function panelChatOf() {
       if (!panelChat) {
         const tabOf = (name) => () => openInAddress() && navigate(`/s/${openInAddress()}?tab=${name}`);
-        panelChat = W.createChat({ openTerminal: tabOf('tui'), openDiff: tabOf('diff'), ended: panelEnded });
+        panelChat = W.createChat({ openTerminal: tabOf('tui'), openReview: tabOf('review'), ended: panelEnded });
         // One conversation on a page with more: not a tab's panel.
         panelChat.el.removeAttribute('role');
         panelChat.el.classList.add('home-chat', 'home-sess-chat');
@@ -1033,7 +1033,7 @@
       if (!chat) {
         chat = W.createChat({
           openTerminal: () => orchSession && navigate(`/s/${orchSession.id}?tab=tui`),
-          openDiff: () => orchSession && navigate(`/s/${orchSession.id}?tab=diff`),
+          openReview: () => orchSession && navigate(`/s/${orchSession.id}?tab=review`),
           ended: endedFoot,
           placeholder: () => 'Ask about your sessions, answer for you, start one…',
           focusOnShow: false,
