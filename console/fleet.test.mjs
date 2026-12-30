@@ -6795,3 +6795,18 @@ test('a workflow\'s run starts on the team key with its prompt and budget, is no
   await fleet.tick();
   assert.equal(posted.at(-1).report, 'The session failed to start. The console shows why.');
 });
+
+test('a workflow\'s run stays listed for a day, for its workflow to read, when deleted sessions leave at once', async () => {
+  const ctx = setup({ retention: { removeAfterDeleteMs: 0 } });
+  const session = await ctx.fleet.createSession({
+    kind: 'task', number: null, title: 'Workflow: qa', startedBy: 'workflow:qa', trigger: 'workflow',
+    workflow: { file: '.github/workflows/qa.yml', prompt: 'q.md', maxUsd: 1, input: '{}', runUrl: 'https://github.com/o/r/actions/runs/1' },
+  });
+  await ctx.fleet.workflowFinished(session, { conclusion: 'success', report: 'ok', costUsd: 0.1 });
+  await settle();
+  for (let i = 0; i < 2; i += 1) await ctx.fleet.tick();
+  assert.equal(ctx.fleet.find(session.id)?.workflow.report, 'ok');
+  ctx.advance(25 * 3_600_000);
+  for (let i = 0; i < 2; i += 1) await ctx.fleet.tick();
+  assert.equal(ctx.fleet.find(session.id), null);
+});

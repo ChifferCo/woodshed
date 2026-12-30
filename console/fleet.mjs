@@ -2145,7 +2145,10 @@ export function createFleet({
     const removeMs = retention().removeAfterDeleteMs ?? DEFAULT_RETENTION.removeAfterDeleteMs;
     const listed = isReview(session) ? removeMs + (retention().withoutPrMs ?? DEFAULT_RETENTION.withoutPrMs) : removeMs;
     // A QA run's recordings are watched as its session (qaRecordings.mjs): it stays listed as long as they are kept.
-    const ms = isQa(session) && session.qa?.videos?.length ? Math.max(listed, QA_RECORDING_DAYS * 86_400_000) : listed;
+    const watched = isQa(session) && session.qa?.videos?.length ? Math.max(listed, QA_RECORDING_DAYS * 86_400_000) : listed;
+    // A workflow's run keeps its report on its record alone, where the workflow polls for it (workflowRuns.mjs): a day
+    // at least, so a delete timer of 0 days does not remove it before the next poll.
+    const ms = isWorkflow(session) ? Math.max(watched, 86_400_000) : watched;
     if (!Number.isFinite(from) || now() < from + ms) return;
     dropRecord(session, `deleted ${spanText(ms)} ago`);
   }
