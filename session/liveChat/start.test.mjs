@@ -45,9 +45,9 @@ const answers = (port) => new Promise((resolve) => {
 });
 
 // start.sh as the entrypoint sources it, under its own shell options; the relay is stopped before the shell ends.
-async function start(t, env) {
+async function start(t, env, port) {
   const dir = tmp(t);
-  const port = await freePort();
+  port ??= await freePort();
   const script = `set -euo pipefail
 log() { echo "[woodshed] $*"; }
 . "$SESSION_DIR/liveChat/start.sh"
@@ -84,6 +84,14 @@ test('a relay that does not start leaves claude calling Anthropic directly', asy
   const bin = tmp(t);
   fs.writeFileSync(path.join(bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const { out } = await start(t, { PATH: `${bin}:${process.env.PATH}`, LIVE_CHAT_WAIT: '5' });
+  assert.match(out, /WARNING: Live Chat did not start[^\n]*\nport= dir=\n$/);
+});
+
+test('a port another program holds is never taken for the relay\'s, which claude would send its token to', async (t) => {
+  const other = net.createServer((socket) => socket.end()).listen(0, '127.0.0.1');
+  await once(other, 'listening');
+  t.after(() => other.close());
+  const { out } = await start(t, { LIVE_CHAT_WAIT: '15' }, other.address().port);
   assert.match(out, /WARNING: Live Chat did not start[^\n]*\nport= dir=\n$/);
 });
 

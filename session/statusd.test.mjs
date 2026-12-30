@@ -514,6 +514,18 @@ test('GET /transcript answers the newest entries of claude\'s transcript for the
   assert.equal('earlier' in body, false, 'a read of the newest is as it was');
 });
 
+test('GET /transcript ends with the message claude is writing, from the relay\'s folder, when Live Chat is on', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-home-'));
+  t.after(() => fs.rm(home, { recursive: true, force: true }));
+  const { repo, call } = await statusdWithApp(t, { app: false, env: { HOME: home, WOODSHED_LIVE_CHAT_DIR: home } });
+  const dir = path.join(home, '.claude', 'projects', repo.replace(/[/.]/g, '-'));
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'abc.jsonl'), JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Fix it' }] } }));
+  await fs.writeFile(path.join(home, 'abc.json'), JSON.stringify({ id: 'msg_1', session: 'abc', at: Date.now(), done: false, blocks: ['Fixing'] }));
+  const { entries } = (await call('GET', '/transcript')).body;
+  assert.deepEqual(entries.map((e) => [e.text, e.unfiled ?? false]), [['Fix it', false], ['Fixing', true]]);
+});
+
 test('GET /transcript?before= answers the entries before an id, says it read back, and refuses what is no id', async (t) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'statusd-home-'));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
@@ -1760,12 +1772,12 @@ test('an agent beside the session\'s own starts in its own tmux session, and its
   const picker = fileURLToPath(new URL('../shared/__fixtures__/claudePicker.mjs', import.meta.url));
   // The agent's `claude`, whatever flags it is given: the picker, which writes what was picked.
   await fs.mkdir(path.join(dir, 'bin'));
-  await fs.writeFile(path.join(dir, 'bin', 'claude'), `#!/bin/sh\nexec '${process.execPath}' '${picker}' '${dir}/spec.json' '${dir}/answers.json'\n`, { mode: 0o755 });
+  await fs.writeFile(path.join(dir, 'bin', 'claude'), `#!/bin/sh\necho "$@" > '${dir}/args'\nexec '${process.execPath}' '${picker}' '${dir}/spec.json' '${dir}/answers.json'\n`, { mode: 0o755 });
   await fs.writeFile(path.join(dir, 'flags'), '');
   // The session's own pane, which nothing here may type into.
   await tmux('new-session', '-d', '-s', 'claude', '-x', '120', '-y', '40', 'sleep 600');
-  const { call } = await statusdWithApp(t, { env: {
-    TMUX: '', TMUX_TMPDIR: dir, SESSION_KIND: 'private', SESSION_MODE: '', WOODSHED_AGENT_BIN: path.join(dir, 'bin'), WOODSHED_AGENT_CLAUDE_FLAGS_FILE: path.join(dir, 'flags'),
+  const { repo, call } = await statusdWithApp(t, { env: {
+    HOME: dir, WOODSHED_LIVE_CHAT_DIR: dir, TMUX: '', TMUX_TMPDIR: dir, SESSION_KIND: 'private', SESSION_MODE: '', WOODSHED_AGENT_BIN: path.join(dir, 'bin'), WOODSHED_AGENT_CLAUDE_FLAGS_FILE: path.join(dir, 'flags'),
     WOODSHED_CODEX_READY_FILE: path.join(dir, 'no-codex'), WOODSHED_AGENT_STATE_DIR: dir, WOODSHED_CLAUDE_STATE_FILE: path.join(dir, 'own-state.json'),
   } });
 
@@ -1795,6 +1807,13 @@ test('an agent beside the session\'s own starts in its own tmux session, and its
   assert.equal((await call('GET', '/agents/agent-2/transcript?before=0', 'sess')).body.earlier, true);
   assert.equal('earlier' in (await call('GET', '/agents/agent-2/transcript', 'sess')).body, false);
   assert.equal((await call('GET', '/agents/agent-2/transcript?before=..', 'sess')).status, 400);
+  // With Live Chat on, the message it is writing comes last, as in the session's own.
+  const id = /--session-id (\S+)/.exec(await fs.readFile(path.join(dir, 'args'), 'utf8'))[1];
+  const records = path.join(dir, '.claude', 'projects', repo.replace(/[/.]/g, '-'));
+  await fs.mkdir(records, { recursive: true });
+  await fs.writeFile(path.join(records, `${id}.jsonl`), JSON.stringify({ type: 'user', message: { role: 'user', content: 'Look' } }));
+  await fs.writeFile(path.join(dir, `${id}.json`), JSON.stringify({ id: 'msg_2', session: id, at: Date.now(), done: false, blocks: ['Looking'] }));
+  assert.deepEqual((await call('GET', '/agents/agent-2/transcript', 'sess')).body.entries.map((e) => [e.text, e.unfiled ?? false]), [['Look', false], ['Looking', true]]);
 
   assert.deepEqual((await call('POST', '/agents/agent-2/stop', 'sess', '{}')).body, { stopped: 'agent-2' });
   assert.deepEqual((await call('GET', '/agents', 'sess')).body, { agents: [] });

@@ -55,6 +55,11 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   // card says so and its buttons wait, rather than look as if the click did nothing.
   const busy = new Set();
 
+  // One row's answer onto what the page has now, not what it had when the row was sent: another row may have saved since.
+  function merge(answer) {
+    me = { ...me, ...answer };
+  }
+
   async function act({ card, note, working = 'Saving…', done, call }) {
     busy.add(card);
     note.textContent = working;
@@ -916,7 +921,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
     const current = me.terminal === 'herdr' ? 'herdr' : 'tmux';
     const pick = (terminal) => act({
       card: 'terminal', note: terminalStatus, done: 'Saved. Your next private session starts in it; running ones keep theirs.',
-      call: async () => { me = { ...me, ...(await W.postJson('/api/my/terminal', { terminal })) }; },
+      call: async () => { merge(await W.postJson('/api/my/terminal', { terminal })); },
     });
     return line('Agent terminal', [
       current === 'herdr'
@@ -931,7 +936,7 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
   function liveChatCard() {
     const pick = (value) => act({
       card: 'liveChat', note: liveChatStatus, done: 'Saved. Your next private session starts with it; running ones stay as they are.',
-      call: async () => { me = { ...me, ...(await W.postJson('/api/my/live-chat', { on: value === 'on' })) }; },
+      call: async () => { merge(await W.postJson('/api/my/live-chat', { on: value === 'on' })); },
     });
     return line('Live Chat', [
       me.liveChat
@@ -1012,11 +1017,11 @@ window.Woodshed.settingsPage('/settings', (app, life) => {
         const pasted = slackPostUrl.value;
         slackPostUrl.value = '';
         maskAgain(slackPostUrl);
-        me = { ...me, ...(await W.postJson('/api/my/slack-post/complete', { url: pasted })) };
+        merge(await W.postJson('/api/my/slack-post/complete', { url: pasted }));
         connected = true;
         // With a channel to post to, posting waits for a yes given once the status line has named it: connecting is not that yes.
         const waits = turnOn && slackPostPlaces.length > 0;
-        if (turnOn && !waits) me = { ...me, ...(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) })) };
+        if (turnOn && !waits) merge(await W.postJson('/api/my/slack-post', { on: true, places: Object.fromEntries(slackPostPlaces.map((d) => [d.project, d.channel])) }));
         slackPostPasting = false;
         slackPostStatus.textContent = waits ? 'Connected. Turn it On to post there.' : '';
       } catch (err) {

@@ -29,7 +29,7 @@ An agent Claude started beside the session's own goes through the relay too, wit
 
 | File | What it does |
 | --- | --- |
-| `start.sh` | Sourced by `session/entrypoint.sh` before claude starts: decides, starts `run.sh`, waits until the relay answers, and only then sets `WOODSHED_LIVE_CHAT_PORT` and `WOODSHED_LIVE_CHAT_DIR` |
+| `start.sh` | Sourced by `session/entrypoint.sh` before claude starts: decides, starts `run.sh`, waits until the relay says it has its port, and only then sets `WOODSHED_LIVE_CHAT_PORT` and `WOODSHED_LIVE_CHAT_DIR` |
 | `run.sh` | Keeps the relay running: one that ends is started again on the same port |
 | `relay.mjs` | The relay, on 127.0.0.1:7689 |
 | `liveText.mjs` | Reads the text from the API's stream, keeps it, and merges it with the transcript |

@@ -2,15 +2,11 @@
 // starts it in a session: run.sh on a free port, and the environment claude and statusd find it by.
 
 import { spawn } from 'node:child_process';
-import net from 'node:net';
+import fs from 'node:fs';
 import path from 'node:path';
 
-const answers = (port) => new Promise((resolve) => {
-  const probe = net.connect(port, '127.0.0.1', () => { probe.destroy(); resolve(true); }).on('error', () => resolve(false));
-});
-
 /**
- * @param {{port: number, dir: string, say: (line: string) => void}} opts  dir: where the messages being written are kept
+ * @param {{port: number, dir: string, say: (line: string) => void}} opts  dir: an empty folder, where the messages being written are kept
  * @returns {Promise<{env: Record<string, string>, close: () => void}|null>}  null when it cannot be used, having said why
  */
 export async function startDevRelay({ port, dir, say }) {
@@ -23,7 +19,7 @@ export async function startDevRelay({ port, dir, say }) {
   for (const out of [child.stdout, child.stderr]) out.on('data', (chunk) => say(String(chunk).trimEnd()));
   const close = () => { child.kill(); };
   for (let i = 0; i < 50; i++) {
-    if (await answers(port)) {
+    if (fs.existsSync(path.join(dir, 'ready'))) {
       return {
         // The wrapper's variable in a Woodshed session. Elsewhere the claude on the PATH runs with this address, on a
         // login too: whoever sets the flag asked for the relay, and that pane goes without Remote Control.

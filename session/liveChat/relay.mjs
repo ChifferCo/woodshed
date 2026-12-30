@@ -10,8 +10,10 @@
 //
 //   node relay.mjs <port> <dir>
 
+import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import path from 'node:path';
 
 import { isMain } from '../../shared/isMain.mjs';
 import { createLiveWriter, createStreamReader } from './liveText.mjs';
@@ -99,5 +101,9 @@ if (isMain(import.meta.url)) {
   // closed as it sends the next would cost it a retry.
   server.requestTimeout = 0;
   server.keepAliveTimeout = 10 * 60_000;
-  server.listen(Number(port), '127.0.0.1', () => console.log('liveChat: relay listening', { port: Number(port) }));
+  server.listen(Number(port), '127.0.0.1', () => {
+    // Says the port is this relay's: another program may hold it, and would be sent claude's credential.
+    fs.writeFileSync(path.join(dir, 'ready'), '');
+    console.log('liveChat: relay listening', { port: Number(port) });
+  });
 }
