@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # Starts the relay for the session, before claude. Sourced by session/entrypoint.sh, whose log and variables it uses.
-# It runs where its owner turned "Chat as claude writes" on (My settings, the /settings answer's liveChat), in a private
+# It runs where its owner turned Live Chat on (My settings, the /settings answer's liveChat), in a private
 # coding session whose claude calls Anthropic on its owner's own token. Never where claude goes through the console (a
-# shared or tainted session, WOODSHED_CLAUDE_AUTH) or where the network goes through its egress proxy, which the relay
-# does not speak to.
+# shared or tainted session, WOODSHED_CLAUDE_AUTH) or where the network goes through a proxy, its egress proxy or one the
+# installation's environment names, which the relay does not speak to.
 #
 # Sets WOODSHED_LIVE_CHAT_PORT, for address.sh, and WOODSHED_LIVE_CHAT_DIR, for statusd, only once the relay has its port:
 # without them everything is as it is with the setting off.
@@ -11,6 +11,10 @@ startLiveChat() {
   [ "${OWNER_LIVE_CHAT:-}" = true ] && [ "${AGENT:-claude}" = claude ] && [ -z "${SESSION_MODE:-}" ] || return 0
   if [ "${WOODSHED_CLAUDE_AUTH:-}" != own ] || [ -n "${WOODSHED_EGRESS_PROXY:-}" ]; then
     log "Live Chat left off: this session's calls go through the console"
+    return 0
+  fi
+  if [ -n "${HTTPS_PROXY:-}${https_proxy:-}${HTTP_PROXY:-}${http_proxy:-}" ]; then
+    log "Live Chat left off: this session's calls go through a proxy"
     return 0
   fi
   local port=${LIVE_CHAT_PORT:-7689} dir=${LIVE_CHAT_DIR:-/tmp/woodshed-live-chat} pid i

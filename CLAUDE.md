@@ -1166,7 +1166,7 @@ URL on top of each env file's Repo settings values
 - **Live Chat is on and Chat still shows each message only once it is finished, or claude has no `/remote-control`.** The
   setting reaches a session at its start (`userSettings: live Chat changed`, then `sessionApi: settings handed out` with
   `liveChat`). The session's log says `Live Chat started` with the port, `Live Chat left off` (its claude's calls go
-  through the console) or `WARNING: Live Chat did not start`; no line at all is the setting off, another agent or an
+  through the console or a proxy) or `WARNING: Live Chat did not start`; no line at all is the setting off, another agent or an
   image from before it. A claude signed in for Remote Control is off the relay by design, and one on the relay has no
   `/remote-control`: `/woodshed:remote-control` signs in and reopens it. `liveChat: relay ended, starting it again` with
   the exit code is the relay crashing; claude retries a refused call by itself. `liveChat: copy dropped` is a stream it

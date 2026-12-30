@@ -19,9 +19,10 @@ the transcript's entries (`unfiled: true`, no `id`) until the transcript holds a
 
 Off by default. Each person turns it on for themselves: My settings, **Live Chat**. It reaches their next private Claude
 Code session in the `/settings` answer (`liveChat`). `start.sh` leaves it off, whatever the setting, for another agent,
-for a question, QA run or review, and where claude's calls go through the console: a shared or tainted session, and one
-on the console's egress proxy (`WOODSHED_EGRESS_PROXY`), which the relay does not speak to. A session that sees
-production data later has its claude reopened on the console's proxy, without the relay.
+for a question, QA run or review, where claude's calls go through the console (a shared or tainted session), and where
+they go through a proxy, which the relay does not speak to: the console's egress proxy (`WOODSHED_EGRESS_PROXY`) or one
+the installation's environment names (`HTTPS_PROXY` and the like). A session that sees production data later has its
+claude reopened on the console's proxy, without the relay.
 
 An agent Claude started beside the session's own goes through the relay too, with a file of its own.
 

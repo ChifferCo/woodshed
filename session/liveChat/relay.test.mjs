@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { createRelay } from './relay.mjs';
 import { createLiveWriter, createStreamReader, readLive, unfiledEntries } from './liveText.mjs';
-import { readSessionTranscript } from '../sessionTranscript.mjs';
+import { MAX_REPLY, readSessionTranscript } from '../sessionTranscript.mjs';
 
 const quiet = { log() {}, warn() {} };
 const event = (o) => `event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`;
@@ -123,6 +123,9 @@ test('Chat has the message being written until the transcript holds it, and none
   assert.deepEqual(filed.entries.map((e) => [e.text, e.unfiled]), [['Go', undefined], ['One', undefined]]);
   write({ id: 'msg_2' }, 'another');
   assert.equal((await read()).entries.length, 2);
+  // As long as a filed reply is kept, and no longer.
+  write({ id: 'msg_4', at: Date.now(), blocks: ['x'.repeat(MAX_REPLY + 10)] });
+  assert.equal((await read()).entries.at(-1).text.length, MAX_REPLY + 1);
   // Cut short: the transcript has something newer, and never this.
   write({ id: 'msg_3', at: Date.now() - 500 });
   file({ type: 'user', message: { role: 'user', content: '[Request interrupted by user]' } });

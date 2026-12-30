@@ -1101,6 +1101,6 @@ export async function readSessionTranscript({ agent, claudeDir, codexHome, home 
   const { buf, base, partial } = await tail(newest.file, newest.stat.size);
   const all = parse(buf, { base });
   // The newest edits keep their hunks within the answer's bound; older ones their files and counts.
-  const shown = writing ? [...all, ...unfiledEntries(writing, { buf, entries: all })] : all;
+  const shown = writing ? [...all, ...unfiledEntries(writing, { buf, entries: all }).map((e) => ({ ...e, text: cut(e.text, e.role) }))] : all;
   return answer({ entries: shown.slice(-max), partial: partial || shown.length > max });
 }

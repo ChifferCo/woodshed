@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
+import { isolatedEnv } from '../../test/isolatedEnv.mjs';
+
 const SESSION_DIR = path.join(import.meta.dirname, '..');
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -28,7 +30,7 @@ async function freePort() {
 }
 const relays = (port) => {
   try {
-    return execFileSync('pgrep', ['-f', `relay.mjs ${port} `], { encoding: 'utf8' }).trim().split('\n').map(Number);
+    return execFileSync('pgrep', ['-f', `relay.mjs ${port} `], { encoding: 'utf8', env: isolatedEnv() }).trim().split('\n').map(Number);
   } catch {
     return [];
   }
@@ -55,10 +57,10 @@ echo "port=\${WOODSHED_LIVE_CHAT_PORT:-} dir=\${WOODSHED_LIVE_CHAT_DIR:-}"
 [ -z "\${WOODSHED_LIVE_CHAT_PORT:-}" ] || tr '\\0' '\\n' < "/proc/$(pgrep -f "relay.mjs $LIVE_CHAT_PORT ")/environ" | cut -d= -f1 | sort | tr '\\n' ' '
 for job in $(jobs -p); do kill "$job" 2>/dev/null || true; done
 wait || true`;
-  const { stdout } = await run('bash', ['-c', script], { env: {
+  const { stdout } = await run('bash', ['-c', script], { env: isolatedEnv({
     PATH: process.env.PATH, HOME: dir, SESSION_DIR, LIVE_CHAT_PORT: String(port), LIVE_CHAT_DIR: path.join(dir, 'live'), SESSION_TOKEN: 'made-up',
     OWNER_LIVE_CHAT: 'true', WOODSHED_CLAUDE_AUTH: 'own', ...env,
-  } });
+  }) });
   return { out: stdout, port, dir };
 }
 
@@ -75,7 +77,7 @@ test('it is left out with the setting off, for another agent or kind of session,
   for (const env of [{ OWNER_LIVE_CHAT: '' }, { OWNER_LIVE_CHAT: 'false' }, { AGENT: 'codex' }, { SESSION_MODE: 'ask' }]) {
     assert.equal((await start(t, env)).out, 'port= dir=\n', JSON.stringify(env));
   }
-  for (const env of [{ WOODSHED_CLAUDE_AUTH: 'plan' }, { WOODSHED_CLAUDE_AUTH: 'key' }, { WOODSHED_EGRESS_PROXY: 'http://console:1' }]) {
+  for (const env of [{ WOODSHED_CLAUDE_AUTH: 'plan' }, { WOODSHED_CLAUDE_AUTH: 'key' }, { WOODSHED_EGRESS_PROXY: 'http://console:1' }, { HTTPS_PROXY: 'http://proxy:1' }, { http_proxy: 'http://proxy:1' }]) {
     assert.match((await start(t, env)).out, /Live Chat left off: .*\nport= dir=\n$/, JSON.stringify(env));
   }
 });
@@ -97,7 +99,7 @@ test('a port another program holds is never taken for the relay\'s, which claude
 
 test('a relay that is killed is started again on the same port, and none is left once run.sh is stopped', async (t) => {
   const port = await freePort();
-  const keeper = spawn('bash', [path.join(SESSION_DIR, 'liveChat', 'run.sh'), String(port), tmp(t)], { stdio: 'ignore' });
+  const keeper = spawn('bash', [path.join(SESSION_DIR, 'liveChat', 'run.sh'), String(port), tmp(t)], { stdio: 'ignore', env: isolatedEnv({ PATH: process.env.PATH }) });
   t.after(() => keeper.kill());
   assert.ok(await until(() => answers(port)));
   const [first] = relays(port);
@@ -119,7 +121,7 @@ test('claude goes through the relay only while it answers, and never on a login,
     PATH: process.env.PATH, HOME: dir, TMPDIR: dir, WOODSHED_REAL_CLAUDE: real, WOODSHED_TAINT_MARKER: path.join(dir, 'tainted'), WOODSHED_CONSOLE_URL: 'http://console', SESSION_TOKEN: 'session',
     WOODSHED_CLAUDE_AUTH: 'own', WOODSHED_CLAUDE_TOKEN_FILE: path.join(dir, 'token'), WOODSHED_LIVE_CHAT_PORT: String(relay.address().port),
   };
-  const claude = async () => (await run(path.join(SESSION_DIR, 'bin', 'claude'), [], { env })).stdout;
+  const claude = async () => (await run(path.join(SESSION_DIR, 'bin', 'claude'), [], { env: isolatedEnv(env) })).stdout;
   assert.equal(await claude(), `own http://127.0.0.1:${env.WOODSHED_LIVE_CHAT_PORT} made-up\nchildren none\n`);
   // Production data seen since: through the console alone, which reads each call.
   fs.writeFileSync(path.join(dir, 'tainted'), '');
