@@ -860,6 +860,8 @@ fetchOwnerSettings() {
   OWNER_GIT_EMAIL=$(jq -r '.git.email // empty' <<< "$answer")
   # What the owner picked on My settings for the agent's terminal (agentTerminal); a console from before it sends none.
   OWNER_TERMINAL=$(jq -r '.terminal // empty' <<< "$answer")
+  # Whether Chat shows claude's words as it writes them (liveChat/start.sh).
+  OWNER_LIVE_CHAT=$(jq -r '.liveChat // empty' <<< "$answer")
   log "Owner's settings fetched" "(started_by: ${STARTED_BY:-unknown}, database: ${WOODSHED_DB_NAME:-none}, own lines in: ${owned:-none}, commits as owner: $([ -n "$OWNER_GIT_EMAIL" ] && echo yes || echo no), terminal: ${OWNER_TERMINAL:-tmux})"
 }
 
@@ -1613,6 +1615,8 @@ runSession() {
   # Both have read it: the env files are written, and the instructions are in the rules (and each agent's own copy).
   rm -f "$REPO_SETTINGS_JSON"
   progress env
+  # shellcheck disable=SC1091
+  . "$SESSION_DIR/liveChat/start.sh"
   startClaude
   progress claude
   # Handed to the init like progress's reports: it outlives this shell. A tainted session reaches no registry.

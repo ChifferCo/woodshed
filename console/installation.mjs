@@ -49,6 +49,7 @@ import { createGrokModels } from './grokModels.mjs';
 import { createAntigravityModels } from './antigravityModels.mjs';
 import { createGrokLogin } from './grokLogin.mjs';
 import { createSessionApi, sessionForToken } from './sessionApi.mjs';
+import { createSessionInbox } from './sessionInbox.mjs';
 import { createSessionStarts, peopleSpelling, startTokenHolder } from './sessionStarts.mjs';
 import { createReviewSource } from './review.mjs';
 import { createConsoleSettings, liveConfig } from './consoleSettings.mjs';
@@ -673,7 +674,10 @@ export async function createInstallation({ config: loaded, store, provider, trus
     prView: (url) => prChips.view(url),
     allowed: (login) => (members?.hosted ? members.isMember(login) : !auth?.enabled() || members.isMember(login)),
   }) : null;
+  // What a session leaves for the agent outside Woodshed that started it, each message for that agent's sign-in alone.
+  const sessionInbox = createSessionInbox({ fleet, cli });
   const handle = createHandler({
+    sessionInbox,
     slackMcpLogin,
     config, fleet, orchestrators, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
     consoleSettings, heldData: createHeldData({ store, fleet, databases, homes }), people, slackPeople, claudeSettings, viewPrefs, attachments, qaRecordings,
@@ -720,6 +724,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
   // hour per person (createWriteAccess). It ends no sign-in of theirs: the command line's own check does that.
   const startsWriteAccess = createWriteAccess({ canWrite: auth?.canWrite ? (login) => (auth.enabled() ? auth.canWrite(login) : true) : null, revokeAll: () => {}, logAs: 'sessionStarts' });
   const sessionStarts = createSessionStarts({
+    inbox: sessionInbox,
     fleet, config, startMine: (login, body) => handle.startMine(login, body, { startedFrom: body.startedFrom, startedApart: body.startedApart === true }),
     resumeMine: (login, id) => handle.resumeMine(login, id), statusd: callStatusd,
     agentAction: (req, res, route, login, opts) => handle.agentAction(req, res, route, login, opts),

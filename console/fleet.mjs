@@ -1188,6 +1188,10 @@ export function createFleet({
     update(session, { forOrchestrator: [...(session.forOrchestrator ?? []), message] });
     console.log('fleet: message held for an orchestrator that has not run', { id: session.id, held: session.forOrchestrator.length });
   }
+  /** Its inbox for an agent outside Woodshed (sessionInbox.mjs), or null for none. */
+  function setInbox(session, inbox) {
+    update(session, { inbox });
+  }
   /** One held message typed into the orchestrator, or held there by its fleet.send: taken off the session that sent it. */
   function sentForOrchestrator(session, message) {
     const left = (session.forOrchestrator ?? []).filter((m) => m !== message);
@@ -1435,7 +1439,11 @@ export function createFleet({
       }
       heldWhy.delete(session.id);
       // The list as it is now: a message held while this one went in stays.
-      update(session, { pendingMessages: withoutFirst(session.pendingMessages, held) });
+      update(session, {
+        pendingMessages: withoutFirst(session.pendingMessages, held),
+        // Perhaps an outside agent's request: its inbox stays its own until the session shows as working (sessionInbox.mjs).
+        ...(session.inbox && { inbox: { ...session.inbox, askedAt: nowIso() } }),
+      });
       if (!boxed) noteDelivered(session, messageId);
       // In the agent's box with no Enter: inTheBox said so; it is not sent, and not typed again.
       if (!boxed) console.log('fleet: held message sent', { id: session.id, chars: text.length, left: session.pendingMessages.length });
@@ -4591,7 +4599,7 @@ export function createFleet({
   }
 
   return {
-    noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'), questionReached, holdForOrchestrator, takeForOrchestrator, sentForOrchestrator,
+    noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'), questionReached, holdForOrchestrator, takeForOrchestrator, sentForOrchestrator, setInbox,
     onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, makeShared, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
     handleTrigger, handleWebhookTrigger, workflowFinished, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, qaScreenshot, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,

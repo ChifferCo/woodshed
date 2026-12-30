@@ -35,3 +35,9 @@ test('every sign-in pasted on My settings is a masked field with Show, never a p
   assert.match(mask, /input\.type = 'password'/);
   assert.match(mask, /revealButtonFor\(input\)/, 'and its Show button says Show again');
 });
+
+test('a row\'s answer is put onto what the page has by then, so two saves at once keep both', () => {
+  // `{ ...me, ...(await …) }` reads me before it waits, and would undo what another row saved meanwhile.
+  assert.doesNotMatch(source, /\.\.\.me,[^;]*await/);
+  assert.match(source, /merge\(await W\.postJson\('\/api\/my\/live-chat'/);
+});

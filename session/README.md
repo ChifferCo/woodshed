@@ -284,6 +284,11 @@ suggestion; a file dropped on the TUI tab is saved and not typed in; and `POST /
 attached `hc` client takes the wheel itself. `POST /answer`, `GET /prompt` and `POST /interrupt` work as in tmux, with
 `hc keys` and `hc read`.
 
+## Live Chat
+
+With **Live Chat** on (My settings, off by default), Chat shows claude's words as it writes them, through a relay in the
+session between claude and Anthropic: `session/liveChat/`, whose README says how it works, who gets it and what it costs.
+
 ## A tainted session
 
 A session gets the MCP servers the console hands it (`WOODSHED_MCP_SERVERS`, `configureMcp`, `taint.mjs mcp-config`),

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import thread from './public/chatThread.cjs';
+import chatState from './public/chatState.cjs';
 import mentions from './public/mentions.cjs';
 
 const require = createRequire(import.meta.url);
@@ -132,7 +133,7 @@ function makeDom(chatOpts = {}, domOpts = {}) {
   };
 
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedMentions: mentions, matchMedia: () => domOpts.media ?? ({ matches: domOpts.narrow ?? true }), sessionStorage: storage };
+  const window = { Woodshed: W, WoodshedChatThread: thread, WoodshedChatState: chatState, WoodshedMentions: mentions, matchMedia: () => domOpts.media ?? ({ matches: domOpts.narrow ?? true }), sessionStorage: storage };
   const document = {
     hidden: false,
     activeElement: null,
@@ -629,7 +630,7 @@ test('session page resets to the top when iOS scrolls visualViewport while the k
   const app = el('div');
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
   const window = {
-    WoodshedLogins: require('./public/logins.cjs'),
+    WoodshedLogins: require('./public/logins.cjs'), WoodshedSessionStatus: require('./public/sessionStatus.cjs'),
     WoodshedAgents: require('../shared/agents.cjs'),
     WoodshedSetup: require('./public/setupSteps.cjs'),
     WoodshedTiles: require('./public/tiles.cjs'),
@@ -852,6 +853,28 @@ test('a reader up the thread gets Jump to latest, which says so once something c
   await env.flush();
   assert.equal(scroller.scrollTop, 1900);
   assert.equal(jump.hidden, true);
+});
+
+test('a reply still being written is not said to a screen reader as it grows, and once when the record holds it', async () => {
+  const env = makeDom();
+  const { chat, threadEl, findAll } = env;
+  const told = findAll(chat.el, 'sr-only').at(-1);
+  const asked = { role: 'user', text: 'Hi', at: '2026-01-01T00:00:00Z' };
+  const read = async (writtenAt, ...entries) => {
+    env.setTranscript({ agent: 'claude', writtenAt, partial: false, entries: [asked, ...entries] });
+    await env.flush();
+    await env.flush();
+  };
+  chat.show({ id: 't1', status: 'running', state: 'working', kind: 'task', owner: 'local' });
+  await read(1000);
+  told.textContent = 'cleared by the test';
+  const reply = { role: 'assistant', at: '2026-01-01T00:00:09Z' };
+  await read(2000, { ...reply, text: 'One', unfiled: true });
+  await read(3000, { ...reply, text: 'One two', unfiled: true });
+  assert.match(threadEl.textContent, /One two/);
+  assert.equal(told.textContent, 'cleared by the test');
+  await read(4000, { ...reply, text: 'One two', id: '10' });
+  assert.equal(told.textContent, 'claude replied');
 });
 
 test('the thread is not read out as it redraws: one status region says a new reply and what the agent does, once each', async () => {

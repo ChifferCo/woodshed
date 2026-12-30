@@ -64,7 +64,7 @@ test('a tab the page does not know is Chat, the default, and agent is TUI\'s old
   assert.equal(tabs.memory(store, 'octocat').asked('aaaa1111', null, null), 'tui');
 });
 
-test('a remembered tab the session cannot show now falls back to its pair\'s other view, else TUI', () => {
+test('a remembered tab the session cannot show now falls back to the view nearest it, else TUI', () => {
   const running = { status: 'running', branch: 'woodshed/x' };
   const stopped = { status: 'stopped', branch: 'woodshed/x' };
   assert.equal(tabs.shown('diff', running, true), 'diff');
@@ -74,7 +74,7 @@ test('a remembered tab the session cannot show now falls back to its pair\'s oth
   assert.equal(tabs.shown('applog', stopped, true), 'tui');
   assert.equal(tabs.shown('diff', { ...running, kind: 'ask' }, true), 'tui', 'a question has no diff');
   assert.equal(tabs.shown('review', stopped, false), 'review', 'a stopped session with a branch keeps its review');
-  assert.equal(tabs.shown('review', { status: 'running' }, true), 'diff', 'no branch: Review\'s other view, as the bar\'s tab opens');
+  assert.equal(tabs.shown('review', { status: 'running' }, true), 'review', 'no branch yet: the running checkout is what it reviews');
   assert.equal(tabs.shown('review', { status: 'stopped' }, true), 'tui', 'no branch and no checkout to diff');
   assert.equal(tabs.shown('review', { status: 'running', kind: 'ask' }, true), 'tui', 'a question has neither');
   assert.equal(tabs.shown('terminal', running, false), 'applog', 'no shell: Terminal\'s other view, as the bar\'s tab opens');
@@ -108,7 +108,7 @@ test('once the route\'s lookup answers, a tab the session cannot show falls back
   assert.deepEqual(tabs.settle({ tab: 'applog', held: null, pending: false, s: stopped, hasShell: false }),
     { tab: 'tui', held: null, fellBack: true }, 'with the answer in, at once');
   assert.deepEqual(tabs.settle({ tab: 'diff', held: null, pending: false, s: stopped, hasShell: false }),
-    { tab: 'review', held: null, fellBack: true }, 'Diff of a stopped session falls back to Review, its pair');
+    { tab: 'review', held: null, fellBack: true }, 'Diff of a stopped session falls back to Review');
 });
 
 test('a failed lookup confirms nothing: the tab stays held until one answers', () => {

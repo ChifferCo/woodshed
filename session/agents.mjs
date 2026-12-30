@@ -172,16 +172,16 @@ export async function openRollout(shellPid, codexHome, { descendants = descendan
  *          codexEnv?: (codexAuth: string|null) => Promise<{env: Record<string, string>, undo?: () => Promise<void>}>,
  *          stateDir?: string, uploadsDir?: string,
  *          tainted?: () => boolean, now?: () => number, openRollout?: typeof openRollout, log?: Pick<Console, 'log'|'warn'>,
- *          terminal?: 'tmux'|'herdr', hcBin?: string}} deps
+ *          terminal?: 'tmux'|'herdr', hcBin?: string, liveDir?: string|null}} deps
  *   claudeFlagsFile: the session's claude flags with no model, effort or mode (entrypoint.sh). codexReady: whether
  *   codex has a home here (configureCodex ran). codexEnv: given the owner's Codex sign-in the console sent with the start
  *   (or none), puts it in place and says what a codex's tmux session adds to its environment, and how to take it back
  *   when the start fails after it (statusd's codexBeside). terminal: what the session's own agent runs in, and so its
- *   agents too (statusd's WOODSHED_TERMINAL)
+ *   agents too (statusd's WOODSHED_TERMINAL). liveDir: where the relay keeps the message a claude is writing (liveChat/README.md)
  */
 export function createAgents({
   run, repoDir, bin, claudeDir, codexHome, claudeFlagsFile, codexReady, claudeEnv = async () => ({ env: {} }), codexEnv = async () => ({ env: {} }), grokEnv, opencodeEnv, antigravityEnv, stateDir = '/tmp', uploadsDir = '/tmp/uploads',
-  tainted = () => false, now = Date.now, openRollout: findRollout = openRollout, log = console, terminal = 'tmux', hcBin = 'hc',
+  tainted = () => false, now = Date.now, openRollout: findRollout = openRollout, log = console, terminal = 'tmux', hcBin = 'hc', liveDir = null,
 }) {
   // Where an agent runs: its tmux session, or its Herdr terminal. Either is made with a shell in the checkout, the agent
   // typed into it.
@@ -570,7 +570,7 @@ export function createAgents({
         : a.agent === 'claude' ? transcriptOf(a, await readJson(a.stateFile))
           : a.agent === 'antigravity' ? antigravityRecord(await readJson(a.stateFile)) : undefined;
       return readSessionTranscript({
-        agent: a.agent, claudeDir, codexHome, root: repoDir, file,
+        agent: a.agent, claudeDir, codexHome, root: repoDir, file, live: liveDir,
         ...(a.agent === 'opencode' && { opencodeDb: a.opencodeDb }),
         ...(a.agent === 'grok' && { grokHome: a.grokHome, conversation: a.conversation }),
         ...(a.agent === 'antigravity' && { planPrefix: a.permissionMode === 'plan' }),
