@@ -2702,7 +2702,7 @@ export function createFleet({
 
   /**
    * Puts one of a person's private sessions under another of theirs on the rail, as a piece of its work, or with `under`
-   * null takes it out of its group (railGroups in public/common.js, which nests by `startedFrom`). The session that
+   * null takes it out of its group (railGroups in public/sessionStatus.cjs, which nests by `startedFrom`). The session that
    * now has it lists it with woodshed-session list (sessionStarts.mjs), and its questions go there. Never under itself,
    * one in its own group, a session not running, or someone else's.
    * @param {object} session
