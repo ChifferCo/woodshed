@@ -54,7 +54,7 @@ export function load(catalog = {}, { storage = new Map(), login = 'local', refus
   };
   const A = require('../shared/agents.cjs');
   const sessionStorage = { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };
-  const window = { sessionStorage, Woodshed: W, WoodshedAgents: A, WoodshedKeys: { caps: () => [], byId: { start: {} }, isMac: () => false }, navigator: {}, location: { search }, confirm, addEventListener() {}, removeEventListener() {} };
+  const window = { sessionStorage, Woodshed: W, WoodshedAgents: A, WoodshedNewSession: require('./public/newSession.cjs'), WoodshedKeys: { caps: () => [], byId: { start: {} }, isMac: () => false }, navigator: {}, location: { search }, confirm, addEventListener() {}, removeEventListener() {} };
   const document = { createElement: element, addEventListener() {}, querySelector: (sel) => (sel === 'meta[name="woodshed-login"]' && login !== null ? { content: login } : null), getElementById: () => null };
   const context = vm.createContext(new Proxy({ window, document, console, setTimeout, clearTimeout, URLSearchParams, localStorage: { getItem: () => null, setItem() {} } }, {
     get: (t, k) => (k in t ? t[k] : globalThis[k]),

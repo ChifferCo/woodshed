@@ -11,9 +11,11 @@
   const W = window.Woodshed;
   const { h } = W;
 
-  // The values the console accepts (MODELS, EFFORTS and PERMISSION_MODES in sessions.mjs), first the default.
-  const MODELS = [['', 'default', 'Claude’s own default'], ['opus', 'opus', 'Most capable'], ['sonnet', 'sonnet', 'Balanced, faster'],
-    ['haiku', 'haiku', 'Smallest and quickest'], ['fable', 'fable', 'Newest generation']];
+  // What New session offers and picks first (newSession.cjs), as this page's menus take it: [value, label, title].
+  const N = window.WoodshedNewSession;
+  const MODELS = N.claudeModels().map((m) => [m.value, m.label, m.words]);
+  const modes = (id) => N.modesOf(id).map((m) => [m.value, m.value, m.words]);
+  // The values the console accepts (EFFORTS in sessions.mjs), first the default.
   const EFFORTS = [['', 'default'], ['low', 'low'], ['medium', 'medium'], ['high', 'high'], ['xhigh', 'xhigh'], ['max', 'max']];
   // Every agent a session can run (shared/agents.cjs), in its order: the two the team's key can run, then the ones that
   // run on your own sign-in alone.
@@ -26,12 +28,6 @@
   // Where New session keeps what is typed into it until it starts (KEPT_KEYS in common.js drops it at sign-out).
   const DRAFT_KEY = 'woodshed-new-session-draft';
   const AGENTS = A.AGENT_IDS.map((id) => [id, A.agent(id).name, AGENT_WORDS[id] ?? A.agent(id).product]);
-  // What each permission mode does, in an agent that is not Claude Code or Codex (the entrypoint's mapping onto its flags).
-  const OWN_MODE_WORDS = {
-    auto: 'Works unattended, without asking', acceptEdits: 'Edits freely, asks before commands', plan: 'Plans only, changes nothing',
-    default: 'The agent\u2019s own approval rules',
-  };
-  const ownModes = (id) => A.agent(id).permissionModes.map((m) => [m, m, A.agent(id).modeWords?.[m] ?? OWN_MODE_WORDS[m]]);
   const ownEfforts = (id) => (A.agent(id).efforts ?? ['']).map((e) => [e, e || 'default']);
   // What a session of that agent runs on, for the line under Start.
   const RUNS_ON = { claude: 'Claude plan', codex: 'Codex sign-in or the team key', antigravity: 'Antigravity sign-in or the team key' };
@@ -40,17 +36,13 @@
   const CARD_LINES = { claude: 'Your Claude plan', codex: 'Your sign-in or the team key', antigravity: 'Your Google plan or the team key' };
   const cardLine = (id) => CARD_LINES[id] ?? `Your ${A.agent(id).product} sign-in`;
   // Codex's models and efforts are OpenAI's catalog's, as the console reads it for you (GET /api/my/codex-models,
-  // codexModels.mjs); its permission modes are CODEX_PERMISSION_MODES in sessions.mjs.
-  const CODEX_MODES = [['auto', 'auto', 'Works unattended; asks when the model decides to'], ['plan', 'plan', 'Read-only, changes nothing'],
-    ['default', 'default', 'Codex\u2019s own approval policy']];
-  const MODES = [['auto', 'auto', 'Works unattended; refuses what looks risky'], ['acceptEdits', 'acceptEdits', 'Edits freely, asks before commands'],
-    ['plan', 'plan', 'Plans only, changes nothing'], ['default', 'default', 'Asks before every tool']];
+  // codexModels.mjs).
 
   // Antigravity CLI's built-in models, as agy names them for --model: shown until the console's live list (below) arrives.
   const ANTIGRAVITY_MODELS = [['', 'default', 'Antigravity\u2019s own default'], ['gemini-3.1-pro-low', 'gemini-3.1-pro-low', 'Gemini 3.1 Pro, low reasoning'],
     ['gemini-3.1-pro-high', 'gemini-3.1-pro-high', 'Gemini 3.1 Pro, high reasoning'], ['gemini-3-flash', 'gemini-3-flash', 'Gemini 3 Flash, fastest']];
   // For + Another agent on a session's pane bar (session.js), which offers the same choices.
-  W.agentChoices = { AGENTS, MODELS, EFFORTS, MODES, CODEX_MODES };
+  W.agentChoices = { AGENTS, MODELS, EFFORTS, MODES: modes('claude'), CODEX_MODES: modes('codex') };
 
   // New session's agent, as choice cards (designSystem/components/ChoiceCards): every agent stays shown, each saying what
   // it runs on and, in mono under it, the model, effort and permissions it would start with; one with no sign-in saved is
@@ -446,12 +438,6 @@
     let asked = null;
     let chosen = false;
     const blockerOf = (name) => blockers[name] ?? null;
-    // The project New session opens on: the person's default while it can start, else the first that can.
-    function opening(projects) {
-      const preferred = projects.find((p) => p.name === view?.defaultProject) ?? projects[0];
-      if (!preferred || !blockerOf(preferred.name)) return preferred?.name ?? '';
-      return (projects.find((p) => !blockerOf(p.name)) ?? preferred).name;
-    }
     function render() {
       const projects = view?.projects ?? [];
       el.hidden = projects.length === 0;
@@ -466,10 +452,10 @@
         ? ['The only repo on this console. ', h('a', { href: '/console-settings#card-projects' }, 'Add a repo'), ' in Settings to start sessions on another.']
         : ['The only repo on this console. An admin can connect another one in Settings.']));
       const was = picker.value;
-      const picked = (chosen && was) || asked || opening(projects);
+      const picked = (chosen && was) || asked || N.openingProject(view, blockers);
       picker.replaceChildren(...projects.map((p) => h('option', { value: p.name },
         `${p.name} \u00b7 ${p.repo}${p.name === view.defaultProject ? ' \u2014 your default' : ''}${blockerOf(p.name) ? ' \u2014 needs setup' : ''}`)));
-      picker.value = projects.some((p) => p.name === picked) ? picked : opening(projects);
+      picker.value = projects.some((p) => p.name === picked) ? picked : N.openingProject(view, blockers);
       makeDefault.hidden = !view || picker.value === view.defaultProject || Boolean(blockerOf(picker.value));
       changed();
     }
@@ -649,7 +635,7 @@
     const modelValue = () => (typedModel() ? modelText.value.trim() : model.value);
     const effort = select('l-effort', EFFORTS);
     const effortField = field('l-effort', 'Effort', effort);
-    const mode = select('l-mode', MODES);
+    const mode = select('l-mode', modes('claude'));
     // Start says its key (⌘↵, Ctrl+Enter elsewhere), which works from any field of the form; a phone has no keys.
     const K = window.WoodshedKeys;
     const startWords = h('span', null, 'Start');
@@ -690,23 +676,7 @@
     // a new session starts from, as of the page's last look. Grok Build and OpenCode keep theirs in nothing a session
     // carries (null), and a copy that did not read (`read: false`) names nothing: each then says only that the agent picks.
     let defaults = null;
-    const product = (id) => A.agent(id).product;
-    const SAVED_IN = { claude: '~/.claude/settings.json (what /model writes)', codex: '~/.codex/config.toml (what /model writes)' };
-    /** The Model menu's default option and the card's word for it. */
-    function defaultModel(id) {
-      const d = defaults?.[id];
-      if (d?.read && d.model) {
-        return { label: `${d.model} (your last pick)`, meta: `${d.model} (saved)`,
-          title: `Saved in your ${SAVED_IN[id]}, which your sessions share: a new session starts on it` };
-      }
-      // Claude Code picks Opus or Sonnet by the plan (and Anthropic's own switches), which the console cannot see.
-      if (id === 'claude' && d?.read) {
-        return { label: 'plan default (Opus or Sonnet)', meta: 'plan default',
-          title: 'Nothing saved by /model yet: Claude Code picks Opus or Sonnet by your plan' };
-      }
-      // The card's title names the agent already, so its line says only `default`.
-      return { label: 'default', meta: 'default', title: `${product(id)}\u2019s own default: the console cannot tell which model it picks` };
-    }
+    const defaultModel = (id) => N.defaultModel(id, defaults);
     /** The saved effort, when one is: the Effort menu's default option names it, and the card shows it. */
     function savedEffort(id) {
       const d = defaults?.[id];
@@ -719,7 +689,7 @@
     }
     function withDefaultEffort(id, options) {
       const e = savedEffort(id);
-      return e ? options.map((o) => (o[0] === '' ? ['', `default (${e}, your last pick)`, `Saved in your ${SAVED_IN[id]}`] : o)) : options;
+      return e ? options.map((o) => (o[0] === '' ? ['', `default (${e}, your last pick)`, `Saved in your ${N.SAVED_IN[id]}`] : o)) : options;
     }
     // The picked agent's model, effort and permissions, in a panel under the cards; its card says them in one line, and
     // each agent keeps its own while the page is open: picking Codex again finds the model picked for it.
@@ -880,7 +850,7 @@
       // An agent with no effort on its command line has no menu for it.
       effortField.hidden = own && !a.efforts;
       effort.hidden = effortField.hidden;
-      fill(mode, codex ? CODEX_MODES : own ? ownModes(agent.value) : MODES);
+      fill(mode, modes(agent.value));
       if (codex) loadCodexCatalog();
       if (grok) loadGrokCatalog();
       if (agent.value === 'antigravity') loadAntigravityCatalog();
@@ -993,8 +963,7 @@
     applyQuery();
 
     let me = null;
-    // A limit of null is none: the line never fills.
-    const full = () => Boolean(me && me.limit != null && me.running >= me.limit);
+    const full = () => N.linesUp(me);
     form.addEventListener('keydown', (e) => {
       // The `/` menu's Enter picks a skill first, and only that.
       if (e.defaultPrevented || e.repeat || e.isComposing || K.match(e) !== 'start') return;
@@ -1035,12 +1004,8 @@
     function update(next) {
       me = next;
       showDefaults(me?.agentDefaults);
-      // Only the agents set up to run are offered (`agents` in /api/my): a Claude token, a Codex sign-in or the team's
-      // OpenAI key, or the person's own sign-in for the others. A console from before `agents` offers Claude and Codex,
-      // and one from before the other agents never lists them, which leaves them out.
-      // The others stay shown, disabled, saying where to save what they run on.
-      const offered = A.AGENT_IDS.filter((id) => (me?.agents ? me.agents[id] : ['claude', 'codex'].includes(id)));
-      const shown = offered.length ? offered : A.AGENT_IDS.slice(0, 1);
+      // The agents not offered stay shown, disabled, saying where to save what they run on.
+      const shown = N.offeredAgents(me);
       if (shown.join() !== agent.offered.join()) {
         const was = agent.value;
         agent.offer(shown);
@@ -1050,8 +1015,7 @@
           showAgent();
         }
       }
-      // With no Claude token, the first agent they can run: Codex for someone with only a Codex sign-in saved.
-      const preferred = !me?.claudeToken?.set && me?.codexAuth?.set && shown.includes('codex') ? 'codex' : shown[0];
+      const preferred = N.defaultAgent(me);
       if (me && !agentPicked && agent.value !== preferred) {
         agent.value = preferred;
         showAgent();
@@ -1068,8 +1032,8 @@
       const blocked = projects.blocker();
       const others = projects.othersBlocked();
       blockedSlot.hidden = !blocked;
-      const paused = me?.paused;
-      const atCap = Boolean(!blocked && paused && paused.limit != null && paused.count >= paused.limit && paused.sessions?.length);
+      const paused = blocked ? null : N.pausedCap(me);
+      const atCap = Boolean(paused);
       pausedSlot.hidden = !atCap;
       // Drawn again only when the list changed, so a removal under way keeps its buttons and its progress line.
       const pausedKey = atCap ? `${paused.limit}:${paused.sessions.map((s) => s.id).join()}` : '';
