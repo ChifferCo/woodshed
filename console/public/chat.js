@@ -957,8 +957,8 @@
 
     // What a turn changed (chatThread.cjs turnChanges), under its last work log that edited a file: a line with the
     // files and counts, open while the turn runs and folded once it is over, then a row a file, each folding open to
-    // its edits' hunks, drawn in the Diff tab's own classes (rv-file, rv-diff). The record holds what the agent's edit
-    // tools changed, never what a command did: a turn that ran one says so, and the Diff tab has the whole branch.
+    // its edits' hunks, drawn in the Diff view's own classes (rv-file, rv-diff). The record holds what the agent's edit
+    // tools changed, never what a command did: a turn that ran one says so, and the Diff view has the whole branch.
     const STATUS = { add: 'new', delete: 'deleted', rewrite: 'rewritten' };
     function diffLines(hunks) {
       return hunks.flatMap((hunk) => [
@@ -973,9 +973,9 @@
       const hunks = f.edits.flatMap((e) => e.hunks);
       const notes = [
         f.edits.some((e) => e.all) && 'Replaced every occurrence in the file.',
-        f.edits.some((e) => e.rewrite) && 'Rewrote the whole file: its old lines are not in the record, the Diff tab has them.',
+        f.edits.some((e) => e.rewrite) && 'Rewrote the whole file: its old lines are not in the record, the diff has them.',
         f.op === 'delete' && !hunks.length && 'Deleted the file.',
-        f.cut && 'Cut here to keep the chat light: the Diff tab has the whole change.',
+        f.cut && 'Cut here to keep the chat light: the diff has the whole change.',
       ].filter(Boolean);
       const details = h('details', { class: 'rv-file chat-diff-file', open: folds.get(key) || null },
         h('summary', { onclick: () => { const opening = !details.open; folds.set(key, opening); toggledDetails(opening); } },
@@ -1000,8 +1000,8 @@
           h('span', { class: 'rv-counts' }, h('span', { class: 'rv-add' }, `+${changes.add}`), ' ', h('span', { class: 'rv-del' }, `−${changes.del}`))),
         h('div', { class: 'chat-diff-files' }, changes.files.map((f) => changedFile(f, changes))),
         h('p', { class: 'chat-diff-foot' },
-          changes.commands ? 'Commands may have changed files too: see the ' : 'This turn\'s edits. The whole branch is on the ',
-          h('button', { type: 'button', class: 'chat-link', onclick: openDiff }, 'Diff tab'), '.'));
+          changes.commands ? 'Commands may have changed files too: see ' : 'This turn\'s edits. The whole branch is in ',
+          h('button', { type: 'button', class: 'chat-link', onclick: openDiff }, 'the diff'), '.'));
       return details;
     }
 

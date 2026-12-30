@@ -1,4 +1,4 @@
-// The Diff tab: what the session's checkout changes against the merge base with the default branch, commits,
+// The Diff view: what the session's checkout changes against the merge base with the default branch, commits,
 // uncommitted edits and untracked files together. Everything here is the review's own (shared/review): worktreeDiff
 // builds the diff in a scratch index, so claude's index is never touched, and parseUnifiedDiff reads each file's path,
 // status and counts. The answer has the shape of console/review.mjs's shapeReview, so the console draws both with the

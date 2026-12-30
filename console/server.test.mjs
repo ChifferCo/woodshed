@@ -283,7 +283,7 @@ test('a public repo\'s QA video plays with no sign-in at its run\'s secret name,
   assert.equal(asked.length, 3);
 });
 
-test('the Diff tab\'s read goes to the running session\'s statusd, with its token, and a stopped session is refused', async (t) => {
+test('the Diff view\'s read goes to the running session\'s statusd, with its token, and a stopped session is refused', async (t) => {
   const asked = [];
   const statusd = http.createServer((req, res) => {
     asked.push({ method: req.method, url: req.url, authorization: req.headers.authorization });

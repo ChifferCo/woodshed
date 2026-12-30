@@ -282,7 +282,7 @@ main() {
   rm -rf -- "$DIR"
   mkdir -p "$DIR/logs" "$DIR/plan" "$DIR/screenshots" "$DIR/video"
   cd "$REPO_DIR" || exit 1
-  # The run's files stay out of the Diff tab: they are the run's, not changes to the branch.
+  # The run's files stay out of the Diff view: they are the run's, not changes to the branch.
   grep -qx '/.qa/' .git/info/exclude 2>/dev/null || echo '/.qa/' >> .git/info/exclude
   say "QA of pull request #$PR against $QA_BASE"
   local port appUrl

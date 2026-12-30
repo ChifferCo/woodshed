@@ -120,7 +120,7 @@
 //   GET  /api/skills             the repo's skills and commands, for New session's / list
 //   GET  /api/pulls?project=<name>   the project's open pull requests, for New session's Work on list
 //   GET  /api/sessions/<id>/applog  the end of the session's app logs: its start, the backend's and the frontend's
-//   GET  /api/sessions/<id>/diff    the Diff tab: the checkout against the default branch, uncommitted work included, as a plain diff
+//   GET  /api/sessions/<id>/diff    the Diff view: the checkout against the default branch, uncommitted work included, as a plain diff
 //   POST /api/sessions/<id>/interrupt  Esc to the session's agent, the Chat tab's Stop: it ends the agent's turn
 //   GET  /api/sessions/<id>/prompt  what the agent's pane asks now (a question picker, an approval), for the Chat tab
 //   POST /api/sessions/<id>/answer  the Chat tab's answer to it, which the session types only once its pane shows that

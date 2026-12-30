@@ -1222,7 +1222,7 @@ URL on top of each env file's Repo settings values
   GitHub` on My settings must have been done before the session started. A
   session from an image before `session/reviewShed/` 404s for the page. Its state
   is under `/tmp/woodshed-reviews`.
-- **The Diff tab says it could not read the diff, or misses a change.** statusd logs `statusd: diff read` with the
+- **The Diff view says it could not read the diff, or misses a change.** statusd logs `statusd: diff read` with the
   file count, `aheadBy`, `uncommitted`, `bytes`, `tooLarge` (files shown with counts only) and `baseFetched`, or `statusd: diff not read` with the
   reason; the console logs `console: statusd unreachable` with `path: '/diff'`. `baseFetched: false` means the default branch
   could not be fetched, so the diff is against the copy of it the checkout already had. A file `.gitignore` names never

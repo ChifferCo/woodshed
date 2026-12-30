@@ -425,6 +425,20 @@ h1.title { margin: 0 0 4px; font-family: "Red Hat Display", -apple-system, Blink
 
 .pane-view { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .pane-view.is-review, .pane-view.is-diff { overflow-y: auto; }
+/* The conversation, and the diff beside it (session.js, openDiff): a row only while the diff is there. */
+.pane-row { display: contents; }
+.pane-row.has-diff { display: flex; flex: 1; min-height: 0; }
+.pane-row.has-diff > .pane-view { min-width: 0; }
+.pane-row.has-diff > .is-beside { flex: 0 0 clamp(340px, 44%, 720px); border-left: 1px solid var(--line); background: var(--ground); }
+/* Under 900px the page scrolls and the pane has no height of its own: the diff stays in view and scrolls inside. */
+@media (max-width: 899px) { html:not(.is-tile) .pane-row.has-diff > .is-beside { position: sticky; top: 0; align-self: flex-start; height: 100vh; } }
+.is-beside .review { padding: 0 14px 24px; }
+/* No box of its own, so the head with Hide sticks for the whole diff and not just as far as the chips. */
+.is-beside .rv-head { display: contents; }
+.rv-beside-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin: 0 -14px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--ground); }
+.rv-beside-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.is-beside .rv-grid { grid-template-columns: minmax(0, 1fr); }
+.is-beside .rv-tree { display: none; }
 .review-frame { flex: 1; min-height: 560px; width: 100%; border: 0; display: block; }
 .term { flex: 1; min-height: 560px; border: 0; width: 100%; background: var(--term); display: block; }
 .ended { padding: 32px 18px; display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
@@ -2074,7 +2088,7 @@ h1.title .pill { vertical-align: middle; font-family: "Red Hat Display", system-
 .chat-tool-name { flex: none; min-width: 5.5em; margin: 0; padding: 0; border: 0; background: none; color: var(--slate); font: inherit; text-align: left; cursor: pointer; }
 .chat-tool-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); }
 .chat-tool-failed { flex: none; color: var(--bad); }
-/* What a turn changed, under its last work log that edited a file: its files in the Diff tab's own rows (.rv-file),
+/* What a turn changed, under its last work log that edited a file: its files in the Diff view's own rows (.rv-file),
    each folding open to its hunks, whose long lines scroll inside their own box. */
 .chat-diff { min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); font-size: 13px; }
 .chat-diff > summary { display: flex; align-items: center; gap: 8px; padding: 7px 12px; list-style: none; cursor: pointer; }
