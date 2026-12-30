@@ -701,6 +701,10 @@ The rest of the shed's rail and shell is here too, on every session's page
   follows you to any browser.
 - **Rename** (a click on the name in the pane bar, or the palette) changes the name
   every page shows, for everyone who can see the session.
+- **Copy session ID** (a session's ⋯ menu, **Details ▾**, which also shows it, or the palette) copies the id that
+  `woodshed session` and, inside a session, `woodshed-session` take, to point another session or an outside agent
+  (such as one on an MCP server that runs the command line) at this one. The id gives no access by itself: whoever
+  uses it still needs a sign-in that can see the session.
 
 The terminals are the shed's too (`console/public/terminal.js`, on both the
 TUI and Terminal tabs):
