@@ -23,7 +23,7 @@
   const READ_TIMEOUT_MS = 30_000;
   // An answer to a question or an approval, which the session types into the agent's screen.
   const ANSWER_TIMEOUT_MS = 20_000;
-  // How stale the console's state can be: it reads each session every few seconds.
+  // How stale the console's state can be: it reads each session every few seconds. Past it the state is believed.
   const STATE_LAG_MS = 15_000;
 
   /** @returns {boolean}  not running: the conversation the console kept at its last save, with nothing to send to */
@@ -38,14 +38,54 @@
   }
 
   /**
+   * The question the agent asked, followed until the console's state can be believed again. Once answered, the record
+   * says so before the console reads the agent anew, and its state still says Needs you for the question. Called with
+   * each read of the record and of the session, and kept by the client for isWorking, statusLine and threadRows.
+   *
+   * The state is believed at the second `checkedAt` newer than the one the session had when its answer was seen: the
+   * first may be of a read asked for before the answer. Never by comparing a `checkedAt` with this clock or the
+   * record's, which are other machines'.
+   * @param {{session: object, record: object|null, asked?: object|null}} o  `record`: as read since the conversation was
+   *   shown, or null (a kept copy may hold a question answered long ago); `asked`: what this answered last
+   * @returns {{id: string, key: string, answeredAt: number|null, checkedAt?: string|null, reads?: number}|null}  null
+   *   when no question matters to the state; `answeredAt` null while it is open
+   */
+  function askedAfter({ session, record, asked = null }, now = Date.now()) {
+    if (isEnded(session)) return null;
+    const list = T.items(record?.entries ?? []);
+    if (isAsking(record)) return { id: session.id, key: list.pop().key, answeredAt: null };
+    if (asked?.id !== session.id) return null;
+    const checkedAt = session.checkedAt ?? null;
+    if (asked.answeredAt === null) {
+      if (!record) return asked;
+      const item = list.find((i) => i.kind === 'ask' && i.key === asked.key);
+      if (!item || item.declined) return null;
+      return item.answered ? { ...asked, answeredAt: now, checkedAt, reads: 0 } : asked;
+    }
+    if (now - asked.answeredAt >= STATE_LAG_MS) return null;
+    // Two of the console's own times, both ISO: a list that arrives late, older than one seen, counts for nothing.
+    if (checkedAt === null || (asked.checkedAt !== null && checkedAt <= asked.checkedAt)) return asked;
+    return asked.reads === 0 ? { ...asked, checkedAt, reads: 1 } : null;
+  }
+
+  /** @returns {boolean}  Needs you is still the question just answered, as far as anyone knows: no approval was read */
+  function isAnswerNew({ session, asked, prompt }, now) {
+    return Boolean(asked) && asked.id === session?.id && asked.answeredAt !== null && now - asked.answeredAt < STATE_LAG_MS
+      && prompt?.kind !== 'approval';
+  }
+
+  /**
    * Working: as the console last read the agent, or as its record says, whichever knew first. A record that ends on
    * claude's open question is a turn waiting on the person, whatever its hooks said last.
-   * @param {{session: object|null, record: object|null, settledAt: number}} o  `settledAt` from settledAfter
+   * @param {{session: object|null, record: object|null, settledAt: number, asked?: object|null, prompt?: object|null}} o
+   *   `settledAt` from settledAfter; `asked` from askedAfter, for a question just answered to read as Working; `prompt`
+   *   as statusLine takes it, for an approval to read as waiting all the same
    * @returns {boolean}
    */
-  function isWorking({ session, record, settledAt }) {
-    return !isEnded(session) && !T.endedByStop(record) && !isAsking(record)
-      && (session?.state === 'working' || (session?.state !== 'needs-you' && T.midTurn(record, settledAt)));
+  function isWorking({ session, record, settledAt, asked = null, prompt = null }, now = Date.now()) {
+    if (isEnded(session) || T.endedByStop(record) || isAsking(record)) return false;
+    if (session?.state === 'needs-you') return isAnswerNew({ session, asked, prompt }, now);
+    return session?.state === 'working' || T.midTurn(record, settledAt);
   }
 
   /**
@@ -143,18 +183,21 @@
    * @param {'approve'|'deny'|null} o.answered  the approval answered from here while the console still says Needs you
    * @param {object[]} o.pending
    * @param {number} o.settledAt
+   * @param {object|null} [o.asked]  from askedAfter: without it, a question just answered reads as `reading` or
+   *   `terminal` until the console's next read of the agent
    * @returns {{kind: 'ended'|'reading'|'question'|'question-in-terminal'|'terminal'|'exited'|'box'|'idle'}
    *   | {kind: 'answered', decision: string} | {kind: 'working', since: number|null, doing: string|null}
    *   | {kind: 'approval', prompt: object, asks: string, lines: string[], whole: boolean}}  `whole` false: too long to
    *   show, so it is answered where all of it can be read
    */
-  function statusLine({ session, record, current, unread = false, prompt, answered, pending, settledAt }) {
+  function statusLine({ session, record, current, unread = false, prompt, answered, pending, settledAt, asked = null }, now = Date.now()) {
     if (isEnded(session)) return { kind: 'ended' };
     const { state } = session;
     const asking = isAsking(record);
     const list = () => T.items(record?.entries ?? []);
     if (asking) return { kind: T.canAnswer(list().pop()) ? 'question' : 'question-in-terminal' };
-    if (state === 'needs-you') {
+    const working = isWorking({ session, record, settledAt, asked, prompt }, now);
+    if (state === 'needs-you' && (answered || !working)) {
       // Answered from here: the agent has it, and the console's state follows a few seconds later.
       if (answered) return { kind: 'answered', decision: answered };
       // Not read yet: the pane is being asked what it shows, which takes one call.
@@ -168,7 +211,7 @@
       const whole = prompt.complete !== false && !(prompt.plan && (!current || !T.planShownWhole(list())));
       return { kind: 'approval', prompt, ...T.approvalText(prompt), whole };
     }
-    if (isWorking({ session, record, settledAt })) return { kind: 'working', since: T.turnSince(record?.entries ?? [], pending), doing: T.doingNow(list()) };
+    if (working) return { kind: 'working', since: T.turnSince(record?.entries ?? [], pending), doing: T.doingNow(list()) };
     // Still `working` to the console and not here: the record has the person's Stop a moment before the console does.
     if (state && !['done', 'starting', 'working'].includes(state)) return { kind: 'exited' };
     // Text waits in the agent's box, unsent: a draft in its terminal, or a message a prompt cut off. Messages from
@@ -180,13 +223,14 @@
   /**
    * The thread, oldest first, as rows to draw. Each has a `key` that stays its own from read to read, and `at`, when it
    * was written, in ms, or null.
-   * @param {{session: object, record: object, pending: object[], settledAt: number}} o  `pending`: what still waits
-   *   (chatThread.cjs, stillPending)
+   * @param {{session: object, record: object, pending: object[], settledAt: number, asked?: object|null,
+   *   prompt?: object|null}} o  `pending`: what still waits (chatThread.cjs, stillPending); `asked`, `prompt`: as
+   *   isWorking takes them
    * @returns {object[]}  by `kind`: earlier {can}, empty {why: 'ended'|'no-record'|'none'}, day {text}, user {item},
    *   from {item, from} (another session's message), assistant {item}, note {item}, plan {item, said}, ask {item, open},
    *   work {item, live}, changes {changes, live}, pending {message}
    */
-  function threadRows({ session, record, pending, settledAt }, now = Date.now()) {
+  function threadRows({ session, record, pending, settledAt, asked = null, prompt = null }, now = Date.now()) {
     const rows = [];
     const list = T.items(record.entries);
     const ended = isEnded(session);
@@ -196,7 +240,7 @@
       const why = ended ? 'ended' : record.writtenAt === null && (session.state === 'working' || session.state === 'needs-you') ? 'no-record' : 'none';
       rows.push({ kind: 'empty', key: 'empty', at: null, why });
     }
-    const working = isWorking({ session, record, settledAt });
+    const working = isWorking({ session, record, settledAt, asked, prompt }, now);
     const changes = T.turnChanges(list);
     // The turn still running: everything after the person's last message.
     const lastTurn = list.findLastIndex((item) => item.kind === 'user');
@@ -235,5 +279,5 @@
     return sent?.state === 'sent' ? `Sent, waiting for ${agent}` : 'Waiting for your answer';
   }
 
-  return { FAST_MS, SLOW_MS, LIMIT, READ_TIMEOUT_MS, ANSWER_TIMEOUT_MS, STATE_LAG_MS, isEnded, isAsking, isWorking, settledAfter, readEvery, newMessage, sendOutcome, promptAfterRead, afterEarlier, statusLine, threadRows, askWords };
+  return { FAST_MS, SLOW_MS, LIMIT, READ_TIMEOUT_MS, ANSWER_TIMEOUT_MS, STATE_LAG_MS, isEnded, isAsking, askedAfter, isWorking, settledAfter, readEvery, newMessage, sendOutcome, promptAfterRead, afterEarlier, statusLine, threadRows, askWords };
 });
