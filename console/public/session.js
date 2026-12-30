@@ -1282,6 +1282,7 @@
       W.canMakeShared(s, data.login) && {
         label: 'Make shared…', note: `Carry its work and conversation on in a shared session everyone sees${data.assignable ? ', assigned to you' : ''}. One way`, run: () => makeShared(s),
       },
+      copyIdItem(s),
       { label: 'Rename…', note: 'Give it a new name, the one the rail and its page show', run: () => rename(s) },
       ...groupActions(s),
       live && s.kind !== 'ask' && W.canExtend(s, data) && { label: 'Extend 1 hour', note: `${W.pausesIn(s, data)}: put it off by an hour`, run: async () => { await W.extendSession(s); refresh(); } },
@@ -2292,6 +2293,7 @@
       s.status === 'running' && s.hasShell && W.isPrivate(s) && !s.taintedAt && W.agentOf(s) === 'claude' && { group: 'Session', label: 'Sign in for Remote Control', run: () => claudeLogin(s) },
       canShareApp(s) && { group: 'App', label: 'Share the app…', run: () => W.shareApp(s, { onChange: render }) },
       s.branch && { group: 'Session', label: 'Open the review', run: open('review') },
+      { group: 'Session', label: 'Copy its session ID', run: () => copyId(s) },
       { group: 'Session', label: 'Rename it', run: () => rename(s) },
       groupChoices(s)?.parent && { group: 'Session', label: 'Move it out of its group', run: () => regroup(s, null) },
       groupChoices(s)?.under.length && { group: 'Session', label: 'Put it under another session…', run: () => pickGroup(s, groupChoices(s).under) },
@@ -2535,6 +2537,7 @@
     const claude = own.signIn?.optional ? `Your own ${own.product} sign-in, or the team\'s Gemini key without one` : own.signIn ? `Your own ${own.product} sign-in` : W.agentOf(s) === 'codex' ? 'Your Codex sign-in, or the team\'s OpenAI key without one' : W.isPrivate(s) ? 'Your own Claude plan' : s.plan ? `${W.personText(s.plan)}'s own Claude plan` : 'The team\'s Anthropic key';
     const row = (term, value) => value && [h('dt', null, term), h('dd', null, value)];
     return h('dl', { class: 'card-menu-dl' },
+      row('Session ID', h('code', null, s.id)),
       row('Branch', s.branch),
       // One pull request is its chip; more are listed here, since the chips show only the newest.
       s.prs?.length > 1 && row('Pull requests', W.prLines(s)),
@@ -2584,18 +2587,23 @@
     return [W.personText(s.assignee), how, s.assignedAt && W.ago(s.assignedAt)].filter(Boolean).join(', ');
   }
 
+  async function copyWords(text, said) {
+    try {
+      await navigator.clipboard.writeText(text);
+      W.shell.toast(said);
+    } catch (err) {
+      W.shell.toast(`Not copied: ${err.message}`);
+    }
+  }
+
   function copyBranch(s) {
-    return {
-      label: 'Copy branch name', note: 'To check it out somewhere else',
-      run: async () => {
-        try {
-          await navigator.clipboard.writeText(s.branch);
-          W.shell.toast('Branch name copied');
-        } catch (err) {
-          W.shell.toast(`Not copied: ${err.message}`);
-        }
-      },
-    };
+    return { label: 'Copy branch name', note: 'To check it out somewhere else', run: () => copyWords(s.branch, 'Branch name copied') };
+  }
+
+  // The id `woodshed session` and `woodshed-session` take, for another session or an outside agent to find this one by.
+  const copyId = (s) => copyWords(s.id, `Session ID copied: ${s.id}`);
+  function copyIdItem(s) {
+    return { label: 'Copy session ID', note: 'To name it to another session, the command line or an agent of yours', run: () => copyId(s) };
   }
 
   // Invite an engineer: a link that opens New session on this session's PR, or on its branch once GitHub has it. Whether
@@ -2870,11 +2878,11 @@
       s.number && h('a', { class: 'pref', href: W.issueUrl(s.repo ?? data.repo, s), target: '_blank', rel: 'noopener', title: s.kind === 'pr' ? 'Open the pull request' : 'Open the issue' }, W.ref(s)),
       W.hasPrs(s) && s.kind !== 'pr' && W.prChips(s, { asLink: true }),
       barMenuButton(s, {
-        key: 'details', label: 'Details ▾', className: 'pdetails', title: 'Its branch, who started it, how long it has run, whose Claude it runs on and who can see it',
+        key: 'details', label: 'Details ▾', className: 'pdetails', title: 'Its ID and branch, who started it, how long it has run, whose Claude it runs on and who can see it',
         // What the narrowing rules took off the bar comes here: the meter's readings and Invite.
         open: () => ({
           body: [sessionDetails(s), hasMeter(s) && !barShows('.pmeter') && meterBody(s)],
-          items: [s.branch && copyBranch(s), !barShows('.pinvite') && inviteItem(s)].filter(Boolean),
+          items: [copyIdItem(s), s.branch && copyBranch(s), !barShows('.pinvite') && inviteItem(s)].filter(Boolean),
         }),
       }),
       h('div', { class: 'pright' },

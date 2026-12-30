@@ -3,6 +3,8 @@ phone at the top of the session's ⋯ sheet.
 
 - A `card-menu-dl` grid of term and value: the term in `meta`, the value in `ink`, 12.5px, a 12px gap between the
   columns and 4px between rows. A value wraps anywhere rather than widen the menu.
+- **Session ID** is always first, in `code`. Under the grid, **Copy session ID** and, with a branch, **Copy branch name**
+  are ordinary menu items, each confirmed in a toast.
 - A row shows only when it has a value: Branch, Pull requests (more than one), Started by, Running for, Runs on, Pauses,
   Assigned to, Visible to, Invite, Production data, Started from, Started here, Messages.
 - **Started from** and **Started here** name the other sessions as links (`a`, `slate`), joined by commas; one no longer
