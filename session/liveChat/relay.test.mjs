@@ -151,6 +151,34 @@ test('Chat has the message being written until the transcript holds it, and none
   assert.deepEqual(unfiledEntries(readLive(path.join(dir, 'none'), transcript), { buf: Buffer.alloc(0), entries: [] }), []);
 });
 
+test('a transcript and a copy written at the same time are not taken for either one read alone', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const transcript = path.join(dir, 's1.jsonl');
+  const live = path.join(dir, 'live');
+  const copy = path.join(live, 's1.json');
+  fs.mkdirSync(live);
+  const now = Math.floor(Date.now() / 1000);
+  const line = (o) => `${JSON.stringify({ timestamp: new Date((now - 1) * 1000).toISOString(), ...o })}\n`;
+  const read = (since) => readSessionTranscript({ agent: 'claude', claudeDir: dir, codexHome: dir, live, ...(since && { since }) });
+  const texts = (answer) => answer.entries?.map((e) => e.text);
+  fs.writeFileSync(transcript, line({ type: 'user', message: { role: 'user', content: 'Go' } }));
+  fs.utimesSync(transcript, now, now);
+  const before = await read();
+  // The copy lands at the transcript's time.
+  fs.writeFileSync(copy, JSON.stringify({ id: 'msg_1', at: now * 1000, blocks: text('One'), done: true }));
+  fs.utimesSync(copy, now, now);
+  assert.deepEqual(texts(await read(before.writtenAt)), ['Go', 'One']);
+  // The transcript lands at the copy's.
+  fs.utimesSync(transcript, now - 1, now - 1);
+  const during = await read();
+  fs.appendFileSync(transcript, line({ type: 'assistant', message: { id: 'msg_1', role: 'assistant', content: [{ type: 'text', text: 'One, filed' }] } }));
+  fs.utimesSync(transcript, now, now);
+  const filed = await read(during.writtenAt);
+  assert.deepEqual(texts(filed), ['Go', 'One, filed']);
+  assert.equal((await read(filed.writtenAt)).unchanged, true, 'and the next read costs a stat again');
+});
+
 test('a message filed as Chat reads is shown from the transcript, not left as the copy', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'live-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
