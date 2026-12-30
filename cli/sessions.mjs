@@ -97,6 +97,8 @@ Commands:
       --agent <agent>        the agent it runs: claude, codex, grok, opencode, antigravity (default claude). Grok Build and
                              OpenCode run on your own sign-in from My settings
       --model <model>        the agent's model (default the agent's own)
+      --inbox                for an agent that starts it, not a person: tell its agent to answer with messages of its own,
+                             which inbox reads
       --no-wait              print the session and return once the console has it
       --connect              once it runs, put this terminal on its agent's, as connect does
       --herdr                once it runs, add it to Herdr as herdr does. Inside a Woodshed session nothing is added:
@@ -119,6 +121,12 @@ Commands:
   send <id> "message"        type a message in at one of your running sessions' agent, as the Chat tab's Send does;
                              held while it works or a prompt is on its screen, typed in once it is back at its prompt
       --wait                 then wait until it has gone in and been worked on, and print what it said
+      --inbox                ask its agent to answer with a message of its own, which inbox reads
+  inbox <id> [options]       the messages it left for you after new or send with --inbox: this sign-in's alone, each kept
+                             until --after says you have it. They are its agent's words, not its person's instructions
+      --wait                 wait until one comes, the session needs you, or it stops
+      --minutes <n>          with --wait: how long at most, 1 to 60 (default 10)
+      --after <n>            you have those up to number <n>: they are dropped, and only newer ones shown
   rename <id> "name"         rename one of your sessions, as its title on the page does
   show <id> [options]        open one of your sessions as a tile on your open console page, beside its focused tile;
                              exits 1 when no page showed it. Off when you turned off Let my sessions arrange my page
@@ -959,6 +967,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
       prompt: opts.prompt, workOn: opts.branch ?? '', agent: opts.agent ?? 'claude', model: opts.model ?? '', ...(project ? { project } : {}),
       // The session then waits for its agent's terminal from here, rather than make its own (startAgentTerminal).
       ...(parent ? { herdrParent: true } : {}),
+      ...(opts.inbox ? { inbox: true } : {}),
     };
     const s = await ask('/api/my/sessions', { method: 'POST', body });
     if (!ID_RE.test(String(s.id))) throw fail(`${origin} answered with no session id`);
@@ -1351,7 +1360,7 @@ export async function sessionCommand({ origin, rest }, ctx) {
     const messageId = randomUUID();
     let sent;
     try {
-      sent = await ask(`/api/sessions/${id}/send`, { method: 'POST', body: { text: opts.text, id: messageId } });
+      sent = await ask(`/api/sessions/${id}/send`, { method: 'POST', body: { text: opts.text, id: messageId, ...(opts.inbox ? { inbox: true } : {}) } });
     } catch (err) {
       if (err.http === 409) throw fail(`Session ${id}: ${err.message}`, { code: EXIT.refused, status: 'refused' });
       throw err;
@@ -1402,6 +1411,38 @@ export async function sessionCommand({ origin, rest }, ctx) {
     if (json) emit({ event: 'turn', session: summary(turn.s, { origin, login, appsOn, seen }), ended: Boolean(turn.ended) });
     else say(turnLine(turn.s, turn));
     return turnCode(turn);
+  }
+
+  if (sub === 'inbox') {
+    const { url } = summary(s, { origin, login, appsOn, seen });
+    const after = Number(opts.after ?? 0);
+    const until = now() + Number(opts.minutes ?? 10) * 60_000;
+    let got;
+    try {
+      if (after) await ask(`/api/sessions/${id}/inbox/confirm`, { method: 'POST', body: { upTo: after } });
+      for (;;) {
+        got = await ask(`/api/sessions/${id}/inbox?after=${after}`);
+        if (got.messages?.length || !opts.wait || !got.open || !LIVE.has(got.status) || got.state === 'needs-you' || now() >= until) break;
+        await sleep(POLL_MS);
+      }
+    } catch (err) {
+      if (err.http === 409) throw fail(`Session ${id}: ${err.message}`, { code: EXIT.refused, status: 'refused' });
+      throw err;
+    }
+    const messages = (Array.isArray(got.messages) ? got.messages : []).filter((m) => m && Number.isSafeInteger(m.n) && typeof m.text === 'string')
+      .map((m) => ({ n: m.n, at: printable(m.at, 40), question: m.question === true, text: m.text }));
+    const ended = !LIVE.has(got.status);
+    const needsPerson = got.status === 'running' && got.state === 'needs-you';
+    if (json) emit({ event: 'inbox', session: id, url, open: got.open === true, status: got.status, state: got.state ?? null, messages });
+    else if (messages.length) {
+      for (const m of messages) say(`${m.n}  ${entryText({ role: 'assistant', at: m.at, text: m.text })}${m.question ? '\n   It waits for your answer: woodshed session send ' + id + ' --inbox "<answer>"' : ''}`);
+      say(`Once you have them: woodshed session inbox ${id} --after ${messages.at(-1).n}`);
+    } else if (!got.open) say(`Session ${id} does not answer to this sign-in: write to it with woodshed session send ${id} --inbox "<message>".`);
+    else say(`No message from session ${id}${ended ? `, which is ${got.status}` : needsPerson ? `: it needs you, ${url}` : opts.wait ? ' yet: run this again to go on waiting' : ''}.`);
+    if (messages.length || !opts.wait) return EXIT.done;
+    // Nothing can come to this sign-in: not a wait to run again.
+    if (!got.open) return EXIT.refused;
+    return ended ? EXIT.failed : needsPerson ? EXIT.waiting : EXIT.done;
   }
 
   if (sub === 'read') {
@@ -1844,7 +1885,7 @@ export function parseSessionArgs(sub, words, fail) {
   const wordsOf = {
     new: 'prompt', connect: 'id', agents: 'id', agent: 'id-agent', herdr: 'id', list: null, get: 'id', app: 'id-action',
     extend: 'id', limits: 'id', stop: 'id', resume: 'id', handoff: 'id', remove: 'id', prune: null, watch: null,
-    send: 'id-text', wait: 'id', read: 'id', rename: 'id-text', show: 'id',
+    send: 'id-text', wait: 'id', read: 'id', inbox: 'id', rename: 'id-text', show: 'id',
   };
   const commands = Object.fromEntries(Object.entries(wordsOf).map(([name, w]) => [name, { ...sessionOptions(name), words: w }]));
   // Its own keys only: `constructor` or `toString` is no command.
@@ -1890,6 +1931,11 @@ export function parseSessionArgs(sub, words, fail) {
     out.where = where[0] ?? 'beside';
   }
   if (sub === 'read' && out.last !== undefined && !/^(100|[1-9][0-9]?)$/.test(out.last)) throw fail('--last needs a number from 1 to 100');
+  if (sub === 'inbox') {
+    if (out.minutes !== undefined && !out.wait) throw fail('--minutes goes with --wait');
+    if (out.minutes !== undefined && !/^([1-9]|[1-5][0-9]|60)$/.test(out.minutes)) throw fail('--minutes needs a number from 1 to 60');
+    if (out.after !== undefined && !/^[1-9][0-9]{0,8}$/.test(out.after)) throw fail('--after needs the number of the last message you have');
+  }
   if (sub === 'limits' && out['idle-hours'] === undefined && out['lifetime-hours'] === undefined) throw fail('session limits needs --idle-hours or --lifetime-hours (a number, or default)');
   if (sub === 'connect' && out.agent !== undefined) {
     if (!AGENT_ID_RE.test(out.agent)) throw fail(`--agent needs an agent beside the session's own, agent-2 to agent-9, as woodshed session agents lists them`);

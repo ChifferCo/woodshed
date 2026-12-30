@@ -498,6 +498,13 @@ URL on top of each env file's Repo settings values
   for`, then the + Another agent lines below, with the same refusals. A session that reads **asked a question** sent
   `reply --question` (`fleet: session asked a question`) and is not answered yet: a message to it, or its working again,
   clears it (`fleet: question answered` with `why`).
+- **`woodshed session inbox` stays empty, or `reply --inbox` is refused.** The console logs `sessionInbox: opened` with
+  the sign-in (`token`) a session answers to, `message left` with the one each message is for, and `closed, its sign-in
+  ended`. `open: false` in `--json` is a sign-in the session does not answer to: another one wrote to it since, or it
+  was never written to with `--inbox` (a client connected again has a new sign-in). `sessionStarts: refused` with
+  `action: 'inbox'` gives the `status`: 404 no address or its sign-in ended, 429 20 unread, 403 production data
+  (console/README.md, "Messages between them"). A `send --inbox` refused with `may still be answering another agent` is
+  another sign-in's turn under way: `sessionInbox: refused, the session may still be answering another sign-in`.
 - **A person's orchestrator did not start in their hours, or did not stop at their end.** My settings' Home orchestrator
   says why in Right now (console/README.md, "The orchestrator"). The console logs `orchestrator: not started` with
   `why` (New session's own refusal, tried again after 10 minutes), `started for working hours` or `resumed for working

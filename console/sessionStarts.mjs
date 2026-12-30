@@ -16,6 +16,9 @@
 //                         One that has run is sent it as `/sessions/<id>/messages` would. One that never ran has it held
 //                         on the sending session (fleet.holdForOrchestrator), typed in once one runs; a question also
 //                         starts one, through the orchestrator's watch and by its When it runs setting (orchestrator.mjs)
+//   POST /inbox           {"text", "question"?}: a message for the agent outside Woodshed that started this session or
+//                         wrote to it with --inbox, kept until that agent's own sign-in reads it (sessionInbox.mjs);
+//                         404 with none. GET /sessions says `inbox: true` when there is one
 //   GET  /sessions/<id>   ->  {"session": <summary>}: one of them; 404 for any other
 //
 // And between a session and the others it reaches: every private session of the same person's (a coding session of
@@ -119,6 +122,7 @@ export const MAX_PROMPT_CHARS = 20_000;
 const SESSION_PATH_RE = /^\/sessions\/([0-9a-f]{8})(?:\/(messages|wait|transcript|stop|resume|rename))?$/;
 const SHOW_PATH = '/sessions/show';
 const ORCHESTRATOR_MESSAGES_PATH = '/orchestrator/messages';
+const INBOX_PATH = '/inbox';
 // Messages one session holds for an orchestrator that has not run: a session that sends more is asking its person.
 export const MAX_HELD_FOR_ORCHESTRATOR = 5;
 // What a session is told of its person's orchestrator while it is on but has never run.
@@ -228,7 +232,7 @@ export function typedMessage({ from, to, said, publicUrl, linkQuery = null }) {
 
 /** @returns {boolean}  whether the path is one of these routes */
 export function isStartsPath(pathname) {
-  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === TODOS_PATH || TODO_PATH_RE.test(pathname) || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
+  return pathname === '/sessions' || pathname === SHOW_PATH || pathname === TODOS_PATH || TODO_PATH_RE.test(pathname) || pathname === ORCHESTRATOR_MESSAGES_PATH || pathname === INBOX_PATH || pathname === '/rename' || SESSION_PATH_RE.test(pathname) || AGENTS_PATH_RE.test(pathname);
 }
 
 const text = (value, max) => (typeof value === 'string' && value ? value.slice(0, max) : null);
@@ -293,12 +297,12 @@ async function readJson(req) {
  *   `todosOn` a person's Todos switch (viewPrefs.mjs). `memberLogin` is a
  *   handle as the People list spells it, or null for one not on it: a todo for another person goes to that spelling,
  *   which the store compares exactly, and never to someone not on the list (none: taken as typed). `prView` is the
- *   pull request chips' last read of one (prChips.mjs): a session tied to a todo with when: merged leaves out its
+ *   pull request chips' last read of one (prChips.mjs); `inbox` is sessionInbox.mjs's: a session tied to a todo with when: merged leaves out its
  *   pull requests merged already
  */
 export function createSessionStarts({
   fleet, config, startMine, resumeMine = null, statusd = null, agentAction = null, show = null, allowed = () => true, canWrite = () => true,
-  orchestratorOf = () => null, orchestratorOn = () => false, todos = null, memberLogin = null, todosOn = () => true, prView = () => null,
+  orchestratorOf = () => null, orchestratorOn = () => false, todos = null, memberLogin = null, todosOn = () => true, prView = () => null, inbox = null,
   waitMs = WAIT_MS, pollMs = WAIT_POLL_MS, noReplyMs = NO_REPLY_MS, now = Date.now,
 }) {
   const summary = (s) => startedSummary(s, { publicUrl: config.publicUrl, linkQuery: config.linkQuery ?? null });
@@ -371,6 +375,7 @@ export function createSessionStarts({
         return reply(res, 200, {
           sessions: (all ? allOf(session) : startedBy(session)).map(summary), startedFrom: starter ? summary(starter) : null,
           orchestrator: orchestrator ? summary(orchestrator) : unstarted ? UNSTARTED_SUMMARY : null,
+          ...(inbox?.has(session) ? { inbox: true } : {}),
         });
       }
       if (req.method !== 'POST') return notFound(req, res);
@@ -378,6 +383,18 @@ export function createSessionStarts({
       if (read.tooLarge) return reply(res, 413, { error: 'too large' });
       if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
       return start(res, session, read.body);
+    }
+    if (pathname === INBOX_PATH) {
+      if (req.method !== 'POST') return notFound(req, res);
+      if (!(await allowed(session.owner)) || !(await canWrite(session.owner))) {
+        req.resume();
+        console.log('sessionStarts: refused', { from: session.id, action: 'inbox', why: 'no longer allowed' });
+        return reply(res, 403, { error: `@${session.owner} can no longer use this console, or no longer writes to its repo` });
+      }
+      const read = await readJson(req);
+      if (read.tooLarge) return reply(res, 413, { error: 'too large' });
+      if (read.bad) return reply(res, 400, { error: 'the body must be a JSON object' });
+      return leaveInInbox(res, session, read.body);
     }
     if (pathname === ORCHESTRATOR_MESSAGES_PATH) {
       if (req.method !== 'POST') return notFound(req, res);
@@ -739,6 +756,24 @@ export function createSessionStarts({
   function allOf(session) {
     return fleet.sessions().filter((s) => s.owner === session.owner && reached(session, s.id))
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  }
+
+  // For the agent outside Woodshed this session answers to: which one is the console's record, never the body's to say.
+  function leaveInInbox(res, from, body) {
+    const said = typeof body.text === 'string' ? body.text.trim() : '';
+    if (!said) return reply(res, 400, { error: 'nothing to send' });
+    if (said.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in one message` });
+    if (!inbox) return reply(res, 404, { error: 'this console keeps no inbox for an agent outside' });
+    const asks = body.question === true;
+    try {
+      const { at } = inbox.post(from.id, { text: said, question: asks });
+      if (asks) fleet.noteQuestion?.(from, { to: 'inbox' });
+      return reply(res, 200, { sentAt: at, inbox: true });
+    } catch (err) {
+      if (!err?.shown) throw err;
+      console.log('sessionStarts: refused', { from: from.id, action: 'inbox', status: err.status });
+      return reply(res, err.status, { error: err.message });
+    }
   }
 
   async function message(res, from, to, body) {

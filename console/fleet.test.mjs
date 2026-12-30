@@ -4897,6 +4897,25 @@ test('a held message the console sends is named by the page\'s id, so its bubble
   assert.deepEqual(session.deliveredIds, ['page-id-0002']);
 });
 
+test('a held message going in counts as its inbox asked just now, so nobody takes the address before it shows as working', async () => {
+  const { fleet, statuses, fail } = setup();
+  await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
+  const [session] = fleet.sessions();
+  statuses[session.id] = { state: 'working', branch: session.branch, head: 'abc' };
+  await fleet.tick();
+  const askedAt = '2020-01-01T00:00:00.000Z';
+  fleet.setInbox(session, { to: null, askedAt, seq: 3, messages: [] });
+  fail.sendBusy = true;
+  assert.equal(await fleet.send(session, 'go on', { id: 'page-id-0009' }), 'queued');
+  assert.equal(session.inbox.askedAt, askedAt);
+  fail.sendBusy = false;
+  statuses[session.id] = { state: 'done', branch: session.branch, head: 'abc' };
+  await fleet.tick();
+  assert.deepEqual(session.pendingMessages, []);
+  assert.ok(session.inbox.askedAt > askedAt);
+  assert.deepEqual([session.inbox.to, session.inbox.seq], [null, 3]);
+});
+
 test('a held message whose send gets no answer in time is named for the page by its id, and never sent again', async () => {
   const { fleet, statuses, fail } = setup();
   await fleet.handleTrigger({ number: 42, login: 'joel', trigger: 'label', title: 'x', kind: 'issue' });
