@@ -1422,7 +1422,7 @@ stand-in `gh` in the container that checks the pull request out by git from its 
 (`session/agents.mjs`): it copies the checkout's `session/` and `shared/` over the image's, runs a private claude start,
 then starts a claude and a codex through statusd's `/agents` and opens the TUI tab's ttyd for each, and prints PASSED or
 FAILED. `IN_IMAGE_TERMINAL=herdr` runs it with the owner's Agent terminal set to Herdr, and `IN_IMAGE_LIVE_CHAT=1`
-with their Live Chat on, checking that the relay runs, comes back when killed, and is the claudes' address.
+with the console's Live Chat on, checking that the relay runs, comes back when killed, and is the claudes' address.
 `providers/aws/bin/herdrParentInImage.mjs <image> [entrypoint.sh]` is the copy for a private session started with
 `woodshed session new --herdr --parent`: it runs the whole start under ECS's init (`--init`) and waits for the agent's
 terminal, which a terminal in this computer's Herdr makes once the machine is added with `--via 'docker exec -i

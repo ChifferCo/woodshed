@@ -1367,7 +1367,9 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     switchError = null;
     render();
     try {
-      data = { ...data, ...(await W.postJson('/api/console-settings/webhooks', { source, off })) };
+      // The answer first, then the page's data as it is by then: another switch may have saved meanwhile.
+      const saved = await W.postJson('/api/console-settings/webhooks', { source, off });
+      data = { ...data, ...saved };
     } catch (err) {
       switchError = { source, text: err.message };
     }
@@ -1406,7 +1408,8 @@ window.Woodshed.settingsPage('/console-settings', (app, life) => {
     liveChatError = null;
     render();
     try {
-      data = { ...data, ...(await W.postJson('/api/console-settings/live-chat', { on })) };
+      const saved = await W.postJson('/api/console-settings/live-chat', { on });
+      data = { ...data, ...saved };
     } catch (err) {
       liveChatError = err.message;
     }
