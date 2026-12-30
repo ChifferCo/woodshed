@@ -280,7 +280,8 @@ import { safeNext, signInFailure } from './auth.mjs';
 import { handleDesktopSignIn } from './desktopSignIn.mjs';
 import { handleCliApi, handleCliPage, sessionSignInsOf } from './cliSignIn.mjs';
 import { CLI_REPOS_PATH, handleCliRepos } from './cliRepos.mjs';
-import { carriesCliToken, CLI_AGENT_AUTH_RE, CLI_CLAUDE_TOKEN_PATH, CLI_CODEX_AUTH_PATH, CLI_SHOW_PATH, handleCliCall } from './cliSessions.mjs';
+import { SENT_HEAD, STARTED_NOTE } from './sessionInbox.mjs';
+import { carriesCliToken, CLI_AGENT_AUTH_RE, CLI_CLAUDE_TOKEN_PATH, CLI_CODEX_AUTH_PATH, CLI_INBOX_RE, CLI_SHOW_PATH, handleCliCall } from './cliSessions.mjs';
 import { REVIEW_READINESS_PATH, reviewReadinessReply } from './reviewReadiness.mjs';
 import { answerWithView, CLI_CONFIG_PATH, CLI_CONSOLE_CONFIG_PATH, configView, configWriteProblem, consoleConfigView, CONSOLE_SETTINGS_PATH, describeConfigWrite, describeConsoleSettingsWrite, HOST_CONFIG_PATH, hostScopeOf, hostSettingsView, hostValueProblem, isConfigWrite } from './cliConfig.mjs';
 import { CONFIG_CONFIRM_PATH, CONFIG_CONFIRM_RE, CONFIG_PENDING_RE, CONFIRMS_HEADER, createConfigConfirm } from './configConfirm.mjs';
@@ -1053,7 +1054,7 @@ export function createHandler({
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
   openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
   cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null, orchestrators = null, slackMcpLogin = null,
-  todos = null,
+  todos = null, sessionInbox = null,
 }) {
   // An embedding program's own settings, for `woodshed config --scope <its scope>` (cliConfig.mjs): null without one.
   const hostScope = hostScopeOf(hostSettings);
@@ -2169,9 +2170,15 @@ export function createHandler({
    * their sessions (sessionStarts.mjs, which gives `startedFrom` and its own permission mode).
    * @returns {Promise<{status: number, body: object}>}  201 and the session, or the refusal the caller answers with
    */
-  async function startMine(login, body, { startedFrom = null, startedApart = false, orchestrator = false } = {}) {
-    const { prompt, name, workOn, agent, model, effort, permissionMode, attachments: attachmentIds } = body;
+  async function startMine(login, body, { startedFrom = null, startedApart = false, orchestrator = false, inboxFor = null } = {}) {
+    const { name, workOn, agent, model, effort, permissionMode, attachments: attachmentIds } = body;
     const herdrParent = body.herdrParent === true;
+    let { prompt } = body;
+    if (body.inbox === true) {
+      if (!sessionInbox || !inboxFor) return { status: 400, body: { error: 'an inbox is for an agent that signs in as the command line does' } };
+      if (!String(prompt ?? '').trim()) return { status: 400, body: { error: 'say what the session should do: it needs a prompt to answer to' } };
+      prompt = `${String(prompt).trimEnd()}${STARTED_NOTE}`;
+    }
     const refused = await startRefusal(login, { agent, model, effort });
     if (refused) return refused;
     const project = projectAccess ? await projectAccess.forStart(login, body.project) : undefined;
@@ -2181,6 +2188,7 @@ export function createHandler({
     }
     try {
       const session = await fleet.startPrivate({ owner: login, prompt, name, workOn, agent, model, effort, permissionMode, attachmentIds, background: true, project, herdrParent, startedFrom, startedApart, orchestrator });
+      if (body.inbox === true) sessionInbox.open(session.id, { login, tokenId: inboxFor });
       return { status: 201, body: publicSession(session) };
     } catch (err) {
       // The page's own refusals (a branch name git would refuse, a project not ready), as myWrite answers them.
@@ -2278,7 +2286,7 @@ export function createHandler({
   }
 
   // My Woodshed's writes act for the signed-in login only; nothing in the body says whose.
-  async function myWrite(req, res, pathname, login) {
+  async function myWrite(req, res, pathname, login, signedIn = null) {
     if (!login) return reply(res, 409, { error: 'My Woodshed needs GitHub sign-in, which this console does not have' });
     let body;
     const fileMatch = MY_FILE_RE.exec(pathname);
@@ -2333,7 +2341,7 @@ export function createHandler({
         return reply(res, 200, await userSettings.file(login, key));
       }
       if (pathname === '/api/my/sessions') {
-        const started = await startMine(login, body);
+        const started = await startMine(login, body, { inboxFor: signedIn?.id ?? null });
         return reply(res, started.status, started.body);
       }
       if (pathname === MY_DEFAULT_PROJECT_PATH) {
@@ -2780,7 +2788,7 @@ export function createHandler({
     return toStatusd(req, res, session, { method: 'POST', path: `${base}/send`, body: { text: body.text, id: messageId } });
   }
 
-  async function terminalAction(req, res, [, id, action], login) {
+  async function terminalAction(req, res, [, id, action], login, signedIn = null) {
     const session = runningFor(id, login);
     if (!session) {
       req.resume();
@@ -2825,8 +2833,10 @@ export function createHandler({
     }
     if (action === 'send') {
       if (typeof body?.text !== 'string' || !body.text.replace(/[\u0000-\u0008\u000b-\u001f\u007f\s]/g, '')) return reply(res, 400, { error: 'nothing to send' });
+      if (body.inbox === true && (!sessionInbox || !signedIn)) return reply(res, 400, { error: 'an inbox is for an agent that signs in as the command line does' });
+      const typed = body.inbox === true ? `${SENT_HEAD}${body.text}` : body.text;
       // statusd takes no more (session/statusd.mjs, MAX_SEND_CHARS): said now, not queued to fail behind the others.
-      if (body.text.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in one message` });
+      if (typed.length > MAX_MESSAGE_CHARS) return reply(res, 400, { error: `too long: at most ${MAX_MESSAGE_CHARS} characters in one message` });
       // A statusd from before the guarded send types blind, Enter and all: a message from here could answer an approval
       // that came up after the last status read. The person's own words never go that way; the TUI tab shows the screen.
       if (session.safeSend !== true) {
@@ -2837,6 +2847,15 @@ export function createHandler({
           ? 'the console has not read this session since it started: try again in a few seconds'
           : 'this session started before Chat could send safely: type it in the TUI tab' });
       }
+      if (body.inbox === true) {
+        // Before it goes in, so an answer that comes at once has somewhere to go.
+        try {
+          sessionInbox.open(session.id, { login, tokenId: signedIn.id });
+        } catch (err) {
+          if (!err?.shown) throw err;
+          return reply(res, err.status, { error: err.message });
+        }
+      }
       console.log('console: message typed in from the page', { id: session.id, chars: body.text.length });
       // Through the fleet, which holds it in the session's saved pendingMessages while the agent is busy (mid-turn, at a
       // prompt) and sends it once it is back at its prompt: kept across a console restart and a stop mid-turn.
@@ -2844,7 +2863,7 @@ export function createHandler({
       // here when the page sent none (the phone's message box): a held message with an id is a person's, which the fleet
       // never types through a statusd that types blind.
       const id = typeof body.id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(body.id) ? body.id : randomUUID();
-      const outcome = await fleet.send(session, body.text, { id });
+      const outcome = await fleet.send(session, typed, { id });
       // Typed with no Enter: not sent, and not to send again, since it is in the agent's box.
       if (outcome === 'in-box') return reply(res, 409, { typed: true, error: 'it went into the agent\'s box but was not sent: a prompt came up as it was typed. Answer it, then send or clear the box in the TUI tab' });
       return reply(res, 200, { ok: true, held: outcome === 'queued', ...(outcome === 'unknown' && { unknown: true }) });
@@ -3481,7 +3500,8 @@ export function createHandler({
 
   // A write past its sign-in and the page's own checks: the page's, through write(), and the command line's few
   // (cliSessions.mjs).
-  async function writeRoute(req, res, pathname, login) {
+  // `signedIn` is the command line's sign-in that called, null for the page: an inbox is one sign-in's (sessionInbox.mjs).
+  async function writeRoute(req, res, pathname, login, signedIn = null) {
     if (pathname === '/api/analytics/refresh') return analyticsRefresh(res, login);
     if (pathname === '/api/secrets-manager') return managerWrite(req, res, login);
     if (SECRET_RE.test(pathname) || WEBHOOK_RE.test(pathname)) return settingsWrite(req, res, pathname);
@@ -3500,7 +3520,7 @@ export function createHandler({
     const todoWrite = todosRoute(pathname);
     if (todoWrite) return todosApi ? todosApi.handle({ req, res, route: todoWrite, login }) : reply(res, 404, { error: 'this console keeps no todos' });
     const terminalWrite = TERMINAL_RE.exec(pathname);
-    if (terminalWrite && ['upload', 'scroll', 'send', 'interrupt', 'answer'].includes(terminalWrite[2])) return terminalAction(req, res, terminalWrite, login);
+    if (terminalWrite && ['upload', 'scroll', 'send', 'interrupt', 'answer'].includes(terminalWrite[2])) return terminalAction(req, res, terminalWrite, login, signedIn);
     const agentWrite = AGENTS_RE.exec(pathname);
     if (agentWrite) return agentAction(req, res, agentWrite, login);
     if (pathname === UPDATES_CHECK_PATH || pathname === UPDATES_UPDATE_PATH) return woodshedUpdateWrite(res, pathname, login);
@@ -3545,7 +3565,7 @@ export function createHandler({
     if (pathname === '/api/my/sessions' || pathname === '/api/my/remove' || pathname === MY_DEFAULT_PROJECT_PATH || MY_TOKEN_RE.test(pathname) || pathname === MY_LIMITS_PATH || MY_CODEX_AUTH_RE.test(pathname) || MY_AGENT_AUTH_RE.test(pathname) || MY_FILE_RE.test(pathname)
       || MY_GITHUB_RE.test(pathname) || MY_SESSION_ACTION_RE.test(pathname) || pathname === '/api/my/home/forget' || pathname === '/api/my/databases'
       || MY_TUNNEL_RE.test(pathname) || MY_RESTORE_RE.test(pathname)) {
-      return myWrite(req, res, pathname, login);
+      return myWrite(req, res, pathname, login, signedIn);
     }
     const loginMatch = CLAUDE_LOGIN_RE.exec(pathname);
     if (loginMatch) {
@@ -3668,8 +3688,14 @@ export function createHandler({
 
   // The command line token's reads and writes, past handleCliCall's checks (cliSessions.mjs). A config write answers
   // with the config alone (cliConfig.mjs).
-  async function cliRead(req, res, url, login) {
+  async function cliRead(req, res, url, login, signedIn) {
     const { pathname } = url;
+    const inboxRead = CLI_INBOX_RE.exec(pathname);
+    if (inboxRead) {
+      const after = Number(url.searchParams.get('after') ?? 0);
+      if (!Number.isSafeInteger(after) || after < 0) return reply(res, 400, { error: 'after must be the number of a message' });
+      return inboxReply(res, () => sessionInbox.read(inboxRead[1], { login, tokenId: signedIn.id, after }));
+    }
     if (pathname === REVIEW_READINESS_PATH) return reviewReadinessReply({ req, res, url, login, readiness: reviewReadiness, config, reply });
     if (pathname === CLI_CONFIG_PATH) return reply(res, 200, await configView({ userSettings, projectsView }, login));
     if (pathname === HOST_CONFIG_PATH) {
@@ -3723,7 +3749,28 @@ export function createHandler({
     }
     return reply(res, 200, await projectsView(login));
   }
+  // Whose inbox it is comes from the token the call was signed in with, never from the call.
+  function inboxReply(res, answer) {
+    if (!sessionInbox) return reply(res, 404, { error: 'this console keeps no inbox for an agent outside' });
+    try {
+      return reply(res, 200, answer());
+    } catch (err) {
+      if (!err?.shown) throw err;
+      return reply(res, err.status, { error: err.message });
+    }
+  }
   async function cliWrite(req, res, pathname, login, signedIn) {
+    const inboxConfirm = CLI_INBOX_RE.exec(pathname);
+    if (inboxConfirm) {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch (err) {
+        return reply(res, 400, { error: err.message });
+      }
+      if (!Number.isSafeInteger(body?.upTo) || body.upTo < 1) return reply(res, 400, { error: 'upTo must be the number of a message' });
+      return inboxReply(res, () => sessionInbox.confirm(inboxConfirm[1], { login, tokenId: signedIn.id, upTo: body.upTo }));
+    }
     // woodshed session show: a tile on the person's open page, focused tile's side, as their command line has no caller.
     if (pathname === CLI_SHOW_PATH) {
       let body;
@@ -3752,7 +3799,7 @@ export function createHandler({
       const view = async () => ({ agent: 'codex', set: Boolean(userSettings?.view(login).codexAuth?.set), savedAt: userSettings?.view(login).codexAuth?.savedAt ?? null });
       return answerWithView(res, (held) => writeRoute(req, held, pathname, login), view, reply);
     }
-    if (!isConfigWrite(pathname)) return writeRoute(req, withoutAgentTextOut(res), pathname, login);
+    if (!isConfigWrite(pathname)) return writeRoute(req, withoutAgentTextOut(res), pathname, login, signedIn);
     return askConfigChange(req, res, pathname, login, signedIn);
   }
 
