@@ -181,6 +181,44 @@ console.log(JSON.stringify({ type: 'turn.completed' }));
   assert.equal(status.answer.text, 'The named change was included.');
 });
 
+// Off Linux the host has no reading of what is available, and refuses nothing.
+test('with the analysis and the Q&A running and little memory left, a chat question is refused instead of starting a third claude', { timeout: 20_000, skip: process.platform !== 'linux' }, async (t) => {
+  const { jobCounts, cancelJobsForSession, MIN_AVAILABLE_BYTES } = await import('../../shared/review/jobs.mjs');
+  const repo = checkout(t, { dirty: true });
+  const bin = path.join(repo, '..', 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'claude'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  const session = 'claude-abababa6';
+  t.after(async () => {
+    for (let n = jobCounts(); n.running + n.queued; n = jobCounts()) {
+      cancelJobsForSession(session);
+      await delay(20);
+    }
+    process.env.PATH = oldPath;
+  });
+
+  let room = 8 * 1024 ** 3;
+  const get = await serve(t, repo, 'abababa6', { memoryRoom: () => room });
+  assert.equal((await get(`/reviews/${session}`)).ok, true);
+  for (let attempt = 0; attempt < 100 && jobCounts().running < 2; attempt += 1) await delay(50);
+  assert.deepEqual(jobCounts(), { running: 2, queued: 0 }, 'the analysis and the Q&A run together');
+
+  const ask = () => get(`/reviews/${session}/chat`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: 'What changed?' }),
+  });
+  room = MIN_AVAILABLE_BYTES - 1;
+  const refused = await ask();
+  assert.deepEqual(jobCounts(), { running: 2, queued: 0 }, 'no third claude');
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /low on memory/);
+
+  room = MIN_AVAILABLE_BYTES;
+  assert.equal((await ask()).ok, true, 'answered once there is room');
+  assert.deepEqual(jobCounts(), { running: 3, queued: 0 });
+});
+
 // A session that opened #7 on `first`, then #8 on `second`, stacked on it, and has `second` checked out. GitHub is a
 // stand-in gh, and the repo's origin is named as GitHub's by a stand-in git, over a bare remote with the pull requests'
 // refs as GitHub publishes them.

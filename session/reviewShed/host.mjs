@@ -220,6 +220,9 @@ export function createReviewHost({
       reviewAgent: { agent, model, effort },
       // Whether the Q&A may run beside the analysis rather than after it.
       memoryRoom,
+      // The same reading for the floor under every job (MIN_AVAILABLE_BYTES): /proc/meminfo alone is the machine's, not
+      // the container's limit. None off Linux, where os.freemem leaves out what the system would give back.
+      readMeminfo: () => (process.platform === 'linux' ? { MemAvailable: memoryRoom() } : null),
       json: (r, status, body) => json(r, status, withReviews(writable === false ? withoutPullRequest(body) : body)),
       log: (event, fields) => console.log(`review: ${event}`, fields),
       worktreePathFor: (name) => (name === sessionName ? repoDir : path.join(pullWorktreesDir, name)),
