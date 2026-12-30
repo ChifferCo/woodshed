@@ -1003,9 +1003,9 @@
       const hunks = f.edits.flatMap((e) => e.hunks);
       const notes = [
         f.edits.some((e) => e.all) && 'Replaced every occurrence in the file.',
-        f.edits.some((e) => e.rewrite) && 'Rewrote the whole file: its old lines are not in the record, Diff under Open ▾ has them.',
+        f.edits.some((e) => e.rewrite) && 'Rewrote the whole file: its old lines are not in the record, the diff has them.',
         f.op === 'delete' && !hunks.length && 'Deleted the file.',
-        f.cut && 'Cut here to keep the chat light: Diff under Open ▾ has the whole change.',
+        f.cut && 'Cut here to keep the chat light: the diff has the whole change.',
       ].filter(Boolean);
       const details = h('details', { class: 'rv-file chat-diff-file', open: folds.get(key) || null },
         h('summary', { onclick: () => { const opening = !details.open; folds.set(key, opening); toggledDetails(opening); } },

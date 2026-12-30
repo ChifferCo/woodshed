@@ -2292,7 +2292,7 @@
       s.status === 'running' && s.hasShell && { group: 'Session', label: 'Open the terminal', run: open('terminal') },
       s.status === 'running' && s.hasShell && W.isPrivate(s) && !s.taintedAt && W.agentOf(s) === 'claude' && { group: 'Session', label: 'Sign in for Remote Control', run: () => claudeLogin(s) },
       canShareApp(s) && { group: 'App', label: 'Share the app…', run: () => W.shareApp(s, { onChange: render }) },
-      s.branch && { group: 'Session', label: 'Open the review', run: open('review') },
+      (s.branch || (s.status === 'running' && s.kind !== 'ask')) && { group: 'Session', label: 'Open the review', run: open('review') },
       s.status === 'running' && s.kind !== 'ask' && { group: 'Session', label: 'Open the diff', run: open('diff') },
       { group: 'Session', label: 'Copy its session ID', run: () => copyId(s) },
       { group: 'Session', label: 'Rename it', run: () => rename(s) },
@@ -3365,7 +3365,16 @@
           h('nav', { class: 'rv-tree', 'aria-label': 'Files changed' }, r.files.map((f, i) => h('a', {
             href: `#${state.anchor}-${i}`,
             title: f.path,
-            onclick: () => { state.open.add(f.path); document.getElementById(`${state.anchor}-${i}`).open = true; },
+            // Scrolled to here, never followed: a new #hash is a new history entry, which would read the tab from the
+            // address again and leave the view showing.
+            onclick: (e) => {
+              e.preventDefault();
+              state.open.add(f.path);
+              const card = document.getElementById(`${state.anchor}-${i}`);
+              card.open = true;
+              card.scrollIntoView({ block: 'start' });
+              card.querySelector('summary').focus({ preventScroll: true });
+            },
           }, h('span', { class: 'rv-tree-name' }, f.path.split('/').pop()), h('span', { class: 'rv-counts' }, counts(f))))),
           h('div', { class: 'rv-files' }, r.files.map((f, i) => fileCard(f, i, state, words))))
         : h('p', { class: 'empty' }, words.empty(r.base)));
