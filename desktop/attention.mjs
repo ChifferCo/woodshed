@@ -120,7 +120,7 @@ export function memoryMark(s) {
 }
 
 function isPullCheck(s) {
-  return s.trigger === 'review' || s.trigger === 'qa';
+  return s.trigger === 'review' || s.trigger === 'qa' || s.trigger === 'workflow';
 }
 
 function prNumber(url) {

@@ -167,3 +167,12 @@ test('back at work after a question or a turn is a quiet event, for Herdr\'s rec
   assert.deepEqual(changes(new Map([['r', 'needs-you']]), [{ id: 'r', trigger: 'review', review: {}, status: 'running', state: 'working' }], { kindOf: () => 'review' }).events.map((e) => e.event), ['working'],
     'a bare phase from an older map is still read');
 });
+
+test('a workflow\'s run ends by itself: no done is told of it, and its report finishes it', () => {
+  const run = (extra) => ({ id: 'aaaa0001', trigger: 'workflow', status: 'running', state: 'working', workflow: {}, ...extra });
+  const opts = { kindOf: () => 'shared' };
+  const working = changes(null, [run()], opts).phases;
+  assert.deepEqual(changes(working, [run({ state: 'done' })], opts).events, []);
+  const ended = run({ status: 'stopped', state: null, stopReason: 'Workflow run finished: success', workflow: { reported: true, conclusion: 'success' } });
+  assert.deepEqual(changes(working, [ended], opts).events.map((e) => [e.event, e.why]), [['finished', 'reported']]);
+});

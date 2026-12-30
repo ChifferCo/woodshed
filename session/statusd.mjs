@@ -210,7 +210,8 @@ const CONSOLE_URL = process.env.WOODSHED_CONSOLE_URL || '';
 const ASK = process.env.SESSION_MODE === 'ask';
 // A QA session (session/qa.sh) tests a pull request's branch and changes nothing on it: it pushes nothing, and the
 // pull request it tests is not one it opened. Its run is working while QA_RUNNING is there, and done after.
-const QA = process.env.SESSION_MODE === 'qa';
+// A GitHub Actions workflow's run (session/workflow.sh) is the same kind: a script's run, which pushes nothing.
+const QA = process.env.SESSION_MODE === 'qa' || process.env.SESSION_MODE === 'workflow';
 // A person's orchestrator (console/orchestrator.mjs): it follows their sessions and changes no repo, so its stop pushes
 // nothing, and its branch never reaches GitHub.
 const ORCHESTRATOR = process.env.WOODSHED_ORCHESTRATOR === '1';

@@ -123,6 +123,17 @@ export function createProjectReader({ github, installationFile = () => null, now
       return project.workflowLinks.map(({ label, workflow }) => ({ label, file: workflow.split('/').pop() }));
     },
     /**
+     * @returns {Promise<object[]|null>}  the GitHub Actions workflows that may start a session (`workflowSessions`), []
+     *   with no project file; null when the file could not be read, or the repo's own could not be parsed and the
+     *   installation's was read in its place
+     */
+    async workflowSessions() {
+      const { project, error, repoFileError } = await read();
+      // As for workflows below: a workflow starts a session only where the repo said so.
+      if (error || repoFileError) return null;
+      return project?.workflowSessions ?? [];
+    },
+    /**
      * @returns {Promise<'full'|'repo'|null>}  how far a private session's GitHub token reaches (`githubAccess`, full with no
      *   project file); null when the file could not be read
      */

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { parseYaml } from './yamlLite.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -694,4 +695,25 @@ test('repoFileReason gives the repo\'s own file\'s reason in one line, and never
   process.env.WOODSHED_PROJECT_FILES_DIR = fixtureProjectFiles(path.join(dir, 'files'), { 'acme/app': 'not: [yaml\n', 'acme/App': 'x' });
   t.after(() => { delete process.env.WOODSHED_PROJECT_FILES_DIR; });
   assert.equal(repoFileReason(repo), reason);
+});
+
+test('workflowSessions names each workflow once, with its events, prompt and caps', () => {
+  const entry = { workflow: '.github/workflows/qa.yml', events: ['workflow_run'], prompt: '.woodshed/qa.md', maxUsd: 5 };
+  const read = (workflowSessions) => parseProject({ version: 1, workflowSessions }).workflowSessions;
+  assert.deepEqual(read([entry]), [{ ...entry, perDay: 5, whenRunning: 'refuse' }]);
+  assert.deepEqual(parseProject({ version: 1 }).workflowSessions, []);
+  for (const slack of ['engineering', '#eng-qa_2', 'C0123456789']) assert.equal(read([{ ...entry, slack }])[0].slack, slack);
+  for (const slack of [null, '', 'Engineering team', 7]) assert.throws(() => read([{ ...entry, slack }]), /slack must be a Slack channel/);
+  // Unquoted, a name with its # is a comment, which must not read as left out.
+  const yaml = 'version: 1\nworkflowSessions:\n  - workflow: .github/workflows/qa.yml\n    events: [workflow_run]\n    prompt: q.md\n    maxUsd: 5\n    slack: #engineering\n';
+  assert.throws(() => parseProject(parseYaml(yaml)), /slack/);
+  assert.throws(() => read([entry, entry]), /more than once/);
+  assert.throws(() => read([{ ...entry, workflow: 'qa.yml' }]), /must be a workflow file/);
+  assert.throws(() => read([{ ...entry, events: [] }]), /events/);
+  assert.throws(() => read([{ ...entry, events: ['pull_request'] }]), /cannot list pull_request/);
+  assert.throws(() => read([{ ...entry, prompt: '../secret' }]), /inside the repo/);
+  assert.throws(() => read([{ ...entry, maxUsd: 0 }]), /maxUsd/);
+  assert.throws(() => read([{ ...entry, maxUsd: undefined }]), /maxUsd|missing/);
+  assert.throws(() => read([{ ...entry, perDay: 1.5 }]), /perDay/);
+  assert.throws(() => read([{ ...entry, whenRunning: 'queue' }]), /whenRunning/);
 });

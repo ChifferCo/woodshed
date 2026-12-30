@@ -114,6 +114,8 @@
 //                                saved in the session with its path typed at that pane's prompt (none: not typed)
 //   POST /api/sessions/<id>/send    {"text": "..."}   the phone's message box: typed into claude, then Enter
 //   GET  /api/sessions/<id>/image?path=<path>   a picture a terminal path names, from the session
+//   POST /api/workflow-runs, GET /api/workflow-runs/<id>   a session a GitHub Actions workflow starts and reads, by its
+//                                OIDC token (workflowRuns.mjs)
 //   GET  /qa/<id>/video/<n>       a QA run's recording, for whoever may open the session (qaRecordings.mjs)
 //   GET  /qa-poster/<id>/<secret>.png   its still, with no sign-in: the QA comment shows it, through GitHub's image proxy
 //   GET  /qa-video/<id>/<secret>/<n>.webm  a public repo's QA recording (pullRequests.qa.recordings: public), with no sign-in
@@ -1056,7 +1058,7 @@ export function createHandler({
   people = null, slackPeople = null, claudeSettings = null, viewPrefs = null, attachments = null, qaRecordings = null, prChips = null, members = null, asks = null,
   dbRestore = null, githubSetup = null, reviewerApp = null, secrets = null, appShares = null, provider = null, appIdentity = null, databaseGate = null, projectAccess = null, addedProjects = null,
   projectColors = null, githubFor = null, trusted = null, userMenu = null, settingsTabs = null, repoPage = null, stillSignedIn = null, signOut = null, woodshedUpdate = null, codexModels = null, grokModels = null, antigravityModels = null, grokLogin = null, appPorts = null,
-  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null,
+  openaiTeamKey = null, geminiTeamKey = null, repoSettings = null, repoTriggers = null, workflowLinks = null, slackSetup = null, githubConnectHref = null, githubConnectAutomatic = false, oidc = null, mcpServers = null, workflowRuns = null,
   cli = null, reviewReadiness = null, analytics = null, configConfirm: givenConfigConfirm = null, hostSettings = null, orchestrators = null, slackMcpLogin = null,
   todos = null, sessionInbox = null,
 }) {
@@ -2643,7 +2645,7 @@ export function createHandler({
       const primary = agentsRegistry.agent(agentsRegistry.agentOfSession(session));
       const extra = agentsRegistry.agent(picked.agent);
       const proxyGrok = extra.id === 'grok' && primary.id !== extra.id;
-      if (extra.signIn && (session.kind === 'ask' || ['review', 'qa', 'slack'].includes(session.trigger))) {
+      if (extra.signIn && (session.kind === 'ask' || ['review', 'qa', 'slack', 'workflow'].includes(session.trigger))) {
         return reply(res, 409, { error: `${extra.product} starts only beside a private coding session` });
       }
       if (extra.id === 'opencode' && primary.id !== extra.id) {
@@ -4088,6 +4090,8 @@ export function createHandler({
     const url = new URL(req.url || '/', 'http://console.invalid');
     // woodshed-prod-mcp fetches these to check a token the relay added: public, on whatever name the issuer is.
     if (url.pathname === DISCOVERY_PATH || url.pathname === JWKS_PATH) return oidcDocument(req, res, url.pathname);
+    // A GitHub Actions workflow has no cookie: its job's OIDC token is its sign-in (workflowRuns.mjs).
+    if (workflowRuns?.isPath(url.pathname)) return workflowRuns.handle(req, res, url.pathname);
     // woodshed-db.mjs has no cookie: its token is its sign-in.
     if (url.pathname === CONNECTION_PATH && req.method === 'GET') {
       return tunnel ? tunnel.connection(req, res) : reply(res, 404, { error: 'this console has no tunnel to your databases' });

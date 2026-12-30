@@ -25,6 +25,13 @@ test('an agent that exited is named: another one than claude by its own name', (
   assert.equal(status.displayStatus({ status: 'running', state: 'not-running', options: { agent: 'codex' } }).word, 'codex exited');
 });
 
+test('a workflow\'s run is kept apart as a review or QA run is, the last ended of each workflow', () => {
+  const run = (id, file, createdAt, status_ = 'stopped') => ({ id, project: 'p', number: null, trigger: 'workflow', status: status_, createdAt, workflow: { file } });
+  const runs = [run('a', 'qa.yml', '2026-12-01T00:00:00Z'), run('b', 'qa.yml', '2026-12-02T00:00:00Z'), run('c', 'nightly.yml', '2026-12-01T00:00:00Z'), run('d', 'qa.yml', '2026-12-03T00:00:00Z', 'running')];
+  assert.ok(runs.every(status.isPullCheck));
+  assert.deepEqual(status.latestPullChecks(runs).map((s) => s.id), ['b', 'c', 'd']);
+});
+
 test('Everyone lists every shared session but a question the person asked in Slack, which is on their Mine', () => {
   const ask = { kind: 'ask', owner: null, startedBy: 'slack:U1', assignee: null, openTo: 'allen' };
   const cases = [
@@ -49,6 +56,7 @@ test('Unassigned is a shared session nobody has with something left to do', () =
     [{ ...shared, owner: 'mia' }, false, 'private'],
     [{ ...shared, kind: 'ask' }, false, 'a question from Slack'],
     [{ ...shared, trigger: 'qa' }, false, 'a QA run'],
+    [{ ...shared, kind: 'task', trigger: 'workflow' }, false, 'a workflow\'s run'],
     [stopped, true, 'paused, and kept to resume'],
     [{ ...stopped, slackPostedAt: '2026-07-01T10:00:00Z' }, false, 'finished: its pull request is in Slack'],
     [{ ...stopped, prClosedAt: '2026-07-01T10:00:00Z', prMerged: true }, false, 'merged'],

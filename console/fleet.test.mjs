@@ -5,9 +5,8 @@ import { withDefaultReview } from './defaultReview.mjs';
 import { parseReviewReport } from './reviewSessions.mjs';
 
 import { sessionForStartToken, startTokenHash } from './sessionStarts.mjs';
-import { MESSAGE_FILE_MARK } from './sessions.mjs';
+import { MESSAGE_FILE_MARK, publicSession } from './sessions.mjs';
 import { SHARED_FALLBACK_PROMPT, SHARED_FALLBACK_TITLE, commentConsoleUrl, createFleet, failedComment, failureReason, noClaudeText, refusalComment, resumeComment, SETUP_APP_PROMPT, startComment, startError } from './fleet.mjs';
-import { publicSession } from './sessions.mjs';
 import { applyFilter, parseFilter } from '../shared/sessionFilter.mjs';
 import { createTodos } from './todos/store.mjs';
 
@@ -6750,4 +6749,64 @@ test('a cut-off start whose container docker will not remove is not started agai
   fail.stop = false;
   await fleet.tick();
   assert.ok(session.ref, 'started again once the removal works');
+});
+
+test('a workflow\'s run starts on the team key with its prompt and budget, is not resumed, and tells Slack how it went', async () => {
+  const posted = [];
+  const slack = { available: false, postWorkflowResult: async (result) => posted.push(result) };
+  const { fleet, calls, store } = setup({ slack });
+  const session = await fleet.createSession({
+    kind: 'task', number: null, title: 'Workflow: post-deploy-qa', startedBy: 'workflow:post-deploy-qa', trigger: 'workflow',
+    workflow: { file: '.github/workflows/post-deploy-qa.yml', prompt: '.woodshed/post-deploy-qa.md', maxUsd: 7, slack: 'engineering', input: '{"commit":"abc"}', runUrl: 'https://github.com/o/r/actions/runs/5' },
+  });
+  const [{ env }] = calls.started;
+  assert.deepEqual([env.SESSION_MODE, env.WORKFLOW_PROMPT_FILE, env.WORKFLOW_MAX_USD, env.WORKFLOW_INPUT, env.BRANCH, env.GH_TOKEN, env.SESSION_KIND],
+    ['workflow', '.woodshed/post-deploy-qa.md', '7', '{"commit":"abc"}', undefined, undefined, undefined]);
+  assert.equal(session.plan, null);
+  assert.equal(session.branch, `woodshed/workflow-${session.id}`);
+  assert.throws(() => fleet.assign(session, { to: 'joel', by: 'joel' }), /workflow's run has nobody to assign/);
+
+  await fleet.workflowFinished(session, { conclusion: 'failure', report: 'The cart total is wrong.', costUsd: 1.25 });
+  await settle();
+  assert.deepEqual([session.workflow.reported, session.workflow.conclusion, session.workflow.report], [true, 'failure', 'The cart total is wrong.']);
+  assert.equal(session.status, 'stopped');
+  assert.equal(session.kept, undefined, 'nothing is kept to resume');
+  assert.deepEqual(posted.map((p) => [p.workflow, p.channel, p.conclusion, p.costUsd]), [['.github/workflows/post-deploy-qa.yml', 'engineering', 'failure', 1.25]]);
+  await assert.rejects(fleet.resumeShared(session, { by: 'joel', why: 'console' }), /not resumed/);
+
+  // One that stops before it reports says so once.
+  const lost = await fleet.createSession({
+    kind: 'task', number: null, title: 'Workflow: nightly', startedBy: 'workflow:nightly', trigger: 'workflow',
+    workflow: { file: '.github/workflows/nightly.yml', prompt: 'n.md', maxUsd: 1, input: '{}', runUrl: 'https://github.com/o/r/actions/runs/6' },
+  });
+  await fleet.stop(lost, 'Stopped by joel', { by: 'joel' });
+  await fleet.tick();
+  await fleet.tick();
+  assert.deepEqual(posted.slice(1).map((p) => [p.workflow, p.conclusion, p.report]), [['.github/workflows/nightly.yml', 'error', 'The run ended without a report: Stopped by joel']]);
+  assert.equal(store.state.sessions.length, 2);
+  assert.deepEqual(Object.keys(publicSession(session).workflow).filter((k) => k === 'report' || k === 'input'), [], 'no list carries the report or input');
+
+  // A failed start's own error stays on the console.
+  const failed = await fleet.createSession({
+    kind: 'task', number: null, title: 'Workflow: weekly', startedBy: 'workflow:weekly', trigger: 'workflow',
+    workflow: { file: '.github/workflows/weekly.yml', prompt: 'w.md', maxUsd: 1, input: '{}', runUrl: 'https://github.com/o/r/actions/runs/7' },
+  });
+  Object.assign(failed, { status: 'failed', stopReason: null, error: 'User: arn:aws:sts::000000000000:assumed-role/x is not authorized' });
+  await fleet.tick();
+  assert.equal(posted.at(-1).report, 'The session failed to start. The console shows why.');
+});
+
+test('a workflow\'s run stays listed for a day, for its workflow to read, when deleted sessions leave at once', async () => {
+  const ctx = setup({ retention: { removeAfterDeleteMs: 0 } });
+  const session = await ctx.fleet.createSession({
+    kind: 'task', number: null, title: 'Workflow: qa', startedBy: 'workflow:qa', trigger: 'workflow',
+    workflow: { file: '.github/workflows/qa.yml', prompt: 'q.md', maxUsd: 1, input: '{}', runUrl: 'https://github.com/o/r/actions/runs/1' },
+  });
+  await ctx.fleet.workflowFinished(session, { conclusion: 'success', report: 'ok', costUsd: 0.1 });
+  await settle();
+  for (let i = 0; i < 2; i += 1) await ctx.fleet.tick();
+  assert.equal(ctx.fleet.find(session.id)?.workflow.report, 'ok');
+  ctx.advance(25 * 3_600_000);
+  for (let i = 0; i < 2; i += 1) await ctx.fleet.tick();
+  assert.equal(ctx.fleet.find(session.id), null);
 });

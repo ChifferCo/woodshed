@@ -18,6 +18,8 @@ const execFileAsync = promisify(execFile);
 const PER_SESSION_ENV = [
   'SESSION_ID', 'SESSION_TOKEN', 'TERMINAL_TOKEN', 'STARTED_BY', 'SESSION_URL', 'ISSUE', 'PR', 'BRANCH', 'PROMPT',
   'SESSION_KIND', 'AGENT', 'MODEL', 'EFFORT', 'PERMISSION_MODE', 'RESUME_SESSION', 'ATTACHMENTS', 'REVIEW_ONLY', 'SESSION_MODE', 'ASKED_BY', 'QA_BASE', 'REVIEW_BASE', 'REVIEW_AUTHOR', 'REVIEW_AGENTS', 'REVIEW_MODELS', 'REVIEW_CODEX_AUTH', 'REVIEW_CODEX_ACCOUNT', 'REVIEW_OPENCODE_PROVIDER', 'REVIEW_ANTIGRAVITY_AUTH', 'PROJECT_REPO',
+  // A GitHub Actions workflow's run (session/workflow.sh): its prompt's file, the input the workflow sent and its cost budget.
+  'WORKFLOW_PROMPT_FILE', 'WORKFLOW_INPUT', 'WORKFLOW_MAX_USD', 'WORKFLOW_RUN',
   'SESSION_APP_DOMAIN',
   // A review's own knobs (session/review.sh), from the installation's session env: how long Codex, Grok Build and
   // OpenCode may take, and Grok Build's and OpenCode's homes for a review. Numbers and paths, never a credential: the

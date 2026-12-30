@@ -43,7 +43,8 @@ export function sessionKind(session) {
 /** Whose a session is on the page: its owner's, else whoever started it (a label, a comment, the console). */
 function personOf(session) {
   const login = session.owner ?? session.startedBy ?? null;
-  return login && !String(login).startsWith('slack:') ? login : null;
+  // A Slack asker and a GitHub Actions workflow are no person on GitHub.
+  return login && !/^(slack|workflow):/.test(String(login)) ? login : null;
 }
 
 /**

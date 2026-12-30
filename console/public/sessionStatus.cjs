@@ -161,12 +161,13 @@
   }
 
   /**
-   * A session the console started to review or QA a pull request (pullRequests.review or .qa with runner: woodshed). It
-   * runs by itself and stops when it reports, so nobody takes it: the rail keeps these in a zone of their own, folded.
+   * A session the console started to review or QA a pull request (pullRequests.review or .qa with runner: woodshed), or
+   * one a GitHub Actions workflow asked for (workflowSessions). It runs by itself and stops when it reports, so nobody
+   * takes it: the rail keeps these in a zone of their own, folded.
    * @returns {boolean}
    */
   function isPullCheck(s) {
-    return s.trigger === 'review' || s.trigger === 'qa';
+    return s.trigger === 'review' || s.trigger === 'qa' || s.trigger === 'workflow';
   }
 
   /** @returns {boolean}  what the rail's Everyone lists: every shared session, but not a question `login` asked, which is on their Mine alone */
@@ -189,7 +190,8 @@
     const last = new Map();
     for (const s of sessions) {
       if (!isPullCheck(s) || isLive(s)) continue;
-      const key = `${s.project ?? ''}#${s.number}#${s.trigger}`;
+      // A workflow's run is on no pull request: the last of each workflow is the one kept.
+      const key = `${s.project ?? ''}#${s.number}#${s.trigger}#${s.workflow?.file ?? ''}`;
       const kept = last.get(key);
       if (!kept || Date.parse(s.createdAt) >= Date.parse(kept.createdAt)) last.set(key, s);
     }

@@ -368,6 +368,29 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
   }
 
   /**
+   * What a session a GitHub Actions workflow started came to (workflowRuns.mjs), in its workflowSessions entry's own
+   * channel and no other: a line, with the report in its thread. The report is what the session's agent wrote, so
+   * nothing in it mentions anyone.
+   * @param {{channel: string|null, repo: string, workflow: string, conclusion: 'success'|'failure'|'error',
+   *   costUsd: number|null, report: string, runUrl: string, sessionUrl: string|null}} args
+   * @returns {Promise<boolean>}  false with no channel, or when Slack did not take it
+   */
+  async function postWorkflowResult({ channel: to = null, repo, workflow, conclusion, costUsd, report, runUrl, sessionUrl }) {
+    // Never the pull requests' channel: an entry that names none is not posted anywhere.
+    if (!to) return false;
+    const mark = { success: '✅ passed', failure: '❌ failed', error: '⚠️ no result' }[conclusion] ?? conclusion;
+    const name = workflow.split('/').pop().replace(/\.ya?ml$/, '');
+    const links = [`<${runUrl}|workflow run>`, sessionUrl ? `<${sessionUrl}|session>` : null].filter(Boolean).join(' · ');
+    const cost = Number.isFinite(costUsd) ? ` · $${costUsd.toFixed(2)}` : '';
+    const posted = await call('chat.postMessage', { channel: to, text: `*${name}* on ${repo}: ${mark}${cost} · ${links}`, unfurl_links: false, unfurl_media: false });
+    if (!posted) return false;
+    console.log('slack: workflow result posted', { channel: to, workflow, conclusion });
+    // By the ID Slack answered with: the entry may name the channel.
+    if (posted.ts && report) await reply({ channel: posted.channel ?? to, threadTs: posted.ts, markdown: report.replace(/<([!@#])/g, '&lt;$1') });
+    return true;
+  }
+
+  /**
    * A reply in a thread, as Markdown, which Slack renders itself. A long one goes in several replies.
    * @param {{channel: string, threadTs: string, markdown: string, as?: string|null}} args  `as`: a person's own token, to reply as them
    * @returns {Promise<boolean>}  whether Slack took every part
@@ -616,6 +639,7 @@ export function createSlack({ store, secrets, fetchImpl = fetch, now = Date.now 
     setChannel,
     setProjectChannel,
     postPr,
+    postWorkflowResult,
     reply,
     dm,
     react,

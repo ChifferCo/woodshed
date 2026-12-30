@@ -5,6 +5,7 @@
 // closed for a few days. Everything it talks to is passed in, so the tests can
 // run it against fakes.
 
+import { FAILED_START } from './workflowRuns.mjs';
 import { Readable } from 'node:stream';
 
 import { withDefaultReview } from './defaultReview.mjs';
@@ -32,7 +33,7 @@ import { checkLimits } from './userSettings.mjs';
 import { memoryContainerKilled, memoryUnanswered, OUT_OF_MEMORY_REASON, UNANSWERED_AFTER_MS } from './memoryNotice.mjs';
 import { providerWords } from './providerWords.mjs';
 import {
-  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, CLAUDE_SESSION_RE, activePrivateCount, pausedPrivate, isAsk, isQa, isReview, keptIds, newSessionId, newSessionToken, sessionLink,
+  MESSAGE_FILE_MARK, ACTIVE_STATUSES, APP_STATES, CLAUDE_SESSION_RE, activePrivateCount, pausedPrivate, isAsk, isQa, isReview, isWorkflow, keptIds, newSessionId, newSessionToken, sessionLink,
   parseWorkOn, pullNumber, pullRepo, QA_ALREADY_RUNNING, routeQa, routeTrigger, parseTodoCommand, sessionOptions, sessionsToStart, statusUpdate, stopReason, waitProgressFrom, waitsForRetry,
   EXTEND_MS, EXTEND_WINDOW_MS, pauseAt, withSessionLimits,
 } from './sessions.mjs';
@@ -613,6 +614,15 @@ export function createFleet({
       // Antigravity CLI on its author's own Google login: the console adds it to agy's calls (antigravityLoginProxy.mjs).
       if (session.review.agents?.includes('antigravity') && session.review.ownSignIns?.antigravity) env.REVIEW_ANTIGRAVITY_AUTH = 'own';
       if (session.review.agents?.includes('opencode') && session.review.ownSignIns?.opencode?.provider) env.REVIEW_OPENCODE_PROVIDER = session.review.ownSignIns.opencode.provider;
+    } else if (isWorkflow(session)) {
+      // A GitHub Actions workflow's run (workflowRuns.mjs) reads and tests, and changes nothing on GitHub: the console
+      // hands its report back to the workflow that asked (session/workflow.sh). No BRANCH: its checkout stays local.
+      delete env.GH_TOKEN;
+      env.SESSION_MODE = 'workflow';
+      env.WORKFLOW_PROMPT_FILE = session.workflow.prompt;
+      env.WORKFLOW_INPUT = session.workflow.input;
+      env.WORKFLOW_MAX_USD = String(session.workflow.maxUsd);
+      env.WORKFLOW_RUN = session.workflow.runUrl;
     } else if (session.kind === 'pr') env.PR = String(session.number);
     else {
       if (session.kind === 'issue') env.ISSUE = String(session.number);
@@ -986,7 +996,7 @@ export function createFleet({
     // project file's, or every repo's default where the file names none, which the file in the checkout cannot say
     // (defaultReview.mjs). None for every-commit review, a review run elsewhere, or a file that could not be read, which
     // starts the session all the same.
-    if (!isAsk(session) && !isQa(session) && !isReview(session)) {
+    if (!isAsk(session) && !isQa(session) && !isReview(session) && !isWorkflow(session)) {
       const review = (await reviewGates(projectFor(config, session).name).catch((err) => {
         console.warn('fleet: review tag not read, the session starts with none', { id: session.id, message: firstLine(err) });
         return null;
@@ -1075,7 +1085,7 @@ export function createFleet({
   async function createSession({
     kind, number, title, startedBy, trigger, prompt = '', branch = null, owner = null, options = null, resumeClaude = null, attach = null,
     background = false, reviewOnly = false, slack: thread = null, assignTo = null, project = defaultProject(config), qa = null, review = null,
-    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false, orchestrator = false, sharedFrom = null, seed = null,
+    herdrParent = false, startedFrom = null, startedApart = false, signedIn = false, orchestrator = false, sharedFrom = null, seed = null, workflow = null,
   }) {
     refuseWithoutRepo(project, { kind, trigger });
     // An agent with an own sign-in (Grok Build, OpenCode, and Antigravity, whose team key is for a private session too) runs only in its owner's private session: a shared session,
@@ -1098,7 +1108,8 @@ export function createFleet({
     // What its Claude home starts from, written before the session exists, so its start never finds it missing: a
     // shared session made from a private one (makeShared). A seed that fails makes no session.
     if (seed) await seed(id);
-    const defaultBranch = kind === 'issue' ? `woodshed/${number}-${id}` : kind === 'task' ? `woodshed/${owner}-${id}` : null;
+    // A workflow's run has no owner to name, and pushes nothing.
+    const defaultBranch = kind === 'issue' ? `woodshed/${number}-${id}` : kind === 'task' ? `woodshed/${workflow ? 'workflow' : owner}-${id}` : null;
     const session = {
       id, project: project.name, repo: project.repo, kind, number, title, startedBy, trigger, prompt, owner, options, resumeClaude, slack: thread,
       branch: branch || defaultBranch,
@@ -1121,6 +1132,7 @@ export function createFleet({
       ...(!owner && sharedFrom ? { sharedFrom } : {}),
       ...(qa ? { qa } : {}),
       ...(review ? { review } : {}),
+      ...(workflow ? { workflow } : {}),
       // Started from the console by the person signed in, who may then run it on their own Claude (planFor).
       ...(trigger === 'console' && signedIn ? { signedIn: true } : {}),
       ...(assignTo ? { assignee: assignTo.login, assignedBy: assignTo.login, assignedHow: assignTo.how, assignedAt: nowIso() } : {}),
@@ -1520,14 +1532,14 @@ export function createFleet({
   // stop saved is deleted on the next tick.
   function keptFields(session) {
     if (session.owner) return {};
-    return isQa(session) || isReview(session) ? { homeDeletePending: Boolean(homes) } : { kept: true };
+    return isQa(session) || isReview(session) || isWorkflow(session) ? { homeDeletePending: Boolean(homes) } : { kept: true };
   }
 
   // A QA run that stopped before its stop deleted its conversation left it saved, with nothing to delete it: its
   // homeDeletePending was never set. Marked once, so the delete is tried as for any other. Its trigger names it too,
   // for a run whose qa or review fields are missing.
   function endedRunHome(session) {
-    const run = isQa(session) || isReview(session) || session.trigger === 'qa' || session.trigger === 'review';
+    const run = isQa(session) || isReview(session) || isWorkflow(session) || session.trigger === 'qa' || session.trigger === 'review';
     if (session.owner || session.kept || session.homeDeletePending !== undefined || !run) return;
     if (ACTIVE_STATUSES.has(session.status) || session.status === 'stopping') return;
     update(session, { homeDeletePending: Boolean(homes) });
@@ -1978,6 +1990,7 @@ export function createFleet({
       // Before retention, which can take an ended QA run off the list at once.
       for (const session of [...state.sessions]) await safely('QA run ended without a report', () => qaEndedUnreported(session));
       for (const session of [...state.sessions]) await safely('review ended without a report', () => reviewEndedUnreported(session));
+      for (const session of [...state.sessions]) await safely('workflow run ended without a report', () => workflowEndedUnreported(session));
       for (const session of [...state.sessions]) await safely('retention check', () => retain(session));
       await safely('ended pull request runs', () => pruneEndedRuns());
       for (const session of [...state.sessions]) await safely('tainted session removal', () => removeTainted(session));
@@ -2132,7 +2145,10 @@ export function createFleet({
     const removeMs = retention().removeAfterDeleteMs ?? DEFAULT_RETENTION.removeAfterDeleteMs;
     const listed = isReview(session) ? removeMs + (retention().withoutPrMs ?? DEFAULT_RETENTION.withoutPrMs) : removeMs;
     // A QA run's recordings are watched as its session (qaRecordings.mjs): it stays listed as long as they are kept.
-    const ms = isQa(session) && session.qa?.videos?.length ? Math.max(listed, QA_RECORDING_DAYS * 86_400_000) : listed;
+    const watched = isQa(session) && session.qa?.videos?.length ? Math.max(listed, QA_RECORDING_DAYS * 86_400_000) : listed;
+    // A workflow's run keeps its report on its record alone, where the workflow polls for it (workflowRuns.mjs): a day
+    // at least, so a delete timer of 0 days does not remove it before the next poll.
+    const ms = isWorkflow(session) ? Math.max(watched, 86_400_000) : watched;
     if (!Number.isFinite(from) || now() < from + ms) return;
     dropRecord(session, `deleted ${spanText(ms)} ago`);
   }
@@ -2242,6 +2258,7 @@ export function createFleet({
   async function resumeShared(session, { text = '', by, why }) {
     if (session.owner) throw shown('a My Woodshed session is resumed from My Woodshed');
     if (ACTIVE_STATUSES.has(session.status)) throw shown('that session is still running');
+    if (isWorkflow(session)) throw shown('a workflow\'s run is not resumed: its workflow starts a new one');
     if (!session.kept) throw shown(`its conversation and databases are deleted: comment /woodshed on ${session.kind === 'pr' ? 'PR ' : ''}#${session.number} to start a new session on its branch`);
     const message = String(text ?? '').trim();
     update(session, {
@@ -2442,6 +2459,7 @@ export function createFleet({
     if (!session || session.owner) throw shown('no shared session with that id');
     if (session.kind === 'ask') throw shown('a question from Slack has nobody to assign');
     if (isQa(session) || isReview(session)) throw shown('a review or QA run has nobody to assign: it runs by itself and ends');
+    if (isWorkflow(session)) throw shown('a workflow\'s run has nobody to assign: it runs by itself and ends');
     if (!members?.isAssignable(by)) throw shown('only someone who can be assigned sessions can assign one');
     const target = to ? findLogin(members.assignables(), to) : null;
     if (to && !target) throw shown(`@${to} cannot be assigned sessions`);
@@ -4298,6 +4316,43 @@ export function createFleet({
   }
 
   /**
+   * A GitHub Actions workflow's run reported its result (POST /workflow-report): kept on the session, where the workflow
+   * that asked for it reads it (workflowRuns.mjs), and said in its entry's Slack channel, when it names one. Then the session stops.
+   * @param {object} session
+   * @param {{conclusion: 'success'|'failure'|'error', report: string, costUsd: number|null}} result
+   */
+  async function workflowFinished(session, { conclusion, report, costUsd }) {
+    update(session, { workflow: { ...session.workflow, reported: true, conclusion, report, costUsd } });
+    console.log('fleet: workflow run finished', { id: session.id, workflow: session.workflow.file, conclusion, costUsd });
+    stop(session, `Workflow run finished: ${conclusion}`)
+      .catch((err) => console.warn('fleet: stopping a finished workflow run failed', { id: session.id, message: firstLine(err) }));
+    await announceWorkflow(session, { conclusion, report, costUsd });
+  }
+
+  // A run that stopped or failed before reporting would leave its Slack channel without a word. Once per run, on a tick.
+  async function workflowEndedUnreported(session) {
+    if (!isWorkflow(session) || session.workflow.reported || session.workflow.endChecked) return;
+    if (session.status !== 'stopped' && session.status !== 'failed') return;
+    update(session, { workflow: { ...session.workflow, endChecked: true } });
+    const reason = firstLine(session.stopReason ?? session.error ?? '') || 'it stopped without a report';
+    console.log('fleet: workflow run ended without a report', { id: session.id, workflow: session.workflow.file, reason });
+    // A failed start's error is the launcher's own words, which can name the installation's account: the console alone
+    // shows it, as the workflow that asked is told (workflowRuns.mjs).
+    const report = session.status === 'failed' ? FAILED_START : `The run ended without a report: ${reason}`;
+    await announceWorkflow(session, { conclusion: 'error', report, costUsd: null });
+  }
+
+  async function announceWorkflow(session, { conclusion, report, costUsd }) {
+    if (!slack?.postWorkflowResult) return;
+    const project = projectFor(config, session);
+    const publicUrl = await consoleUrlOf(project);
+    await safely('workflow result in Slack', () => slack.postWorkflowResult({
+      channel: session.workflow.slack ?? null, repo: project.repo, workflow: session.workflow.file, conclusion, costUsd, report,
+      runUrl: session.workflow.runUrl, sessionUrl: publicUrl ? sessionLink(publicUrl, session.id, config.linkQuery) : null,
+    }));
+  }
+
+  /**
    * A session asked for a person in a `Needs a human:` comment on its issue or pull request (the webhooks Lambda queues
    * only the App's own). Its assignee is told in Slack, once for each comment. The console's own such comment, for a
    * pull request that gave up, already sent them a message.
@@ -4549,7 +4604,7 @@ export function createFleet({
   return {
     noteMessage, noteQuestion, clearQuestion: (session) => answered(session, 'a message'), questionReached, holdForOrchestrator, takeForOrchestrator, sentForOrchestrator, setInbox,
     onChange, soon, checkLive, stateChanged, createSession, conversationSaved, forgetConversations, assign, releaseAssignments, startManual, startPrivate, handOffPrivate, makeShared, taint, isLocked, onLocking, rename, regroup, allowAgent, rememberCredentials, readStartupCode, extend, setLimits, limitsOf, pauseOf, holdForHours, heldForHours, resumePrivate, keptMachine, removePrivateSession, removePrivate, resumeShared, deleteShared, removeShared, forceStop, send, upload, stop, startApp, stopApp, setupApp, startClaudeLogin, tick, checkStarting, checkWaiting, startStep, pollGitHub,
-    handleTrigger, handleWebhookTrigger, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, qaScreenshot, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
+    handleTrigger, handleWebhookTrigger, workflowFinished, handleQaLabel, qaAfterReview, qaAutoLabel, qaFinished, qaLog, reviewLog, qaVideo, qaPoster, qaScreenshot, publicQaVideo, reviewOnTag, reviewOnDemand, reviewFinished, handleNeedsHuman, webhooksAlive, pullsChanged, find,
     sessions: () => state.sessions,
     slackWaiting: () => announcer.waitingSessions(),
   };

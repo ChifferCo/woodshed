@@ -31,6 +31,8 @@ import { createGitHub } from './github.mjs';
 import { createAppApi } from './githubApp.mjs';
 import { appOwnerCheck } from './appOwner.mjs';
 import { createAppIdentity, hostAppIdentity } from './appIdentity.mjs';
+import { createActionsVerifier } from './actionsOidc.mjs';
+import { createWorkflowRuns } from './workflowRuns.mjs';
 import { createAnthropicProxy } from './anthropicProxy.mjs';
 import { createEgressCerts } from './egressCerts.mjs';
 import { createEgressProxy } from './egressProxy.mjs';
@@ -543,6 +545,15 @@ export async function createInstallation({ config: loaded, store, provider, trus
     // confirmed (by its person or an admin) when it was matched by email.
     slackLogin: (slackId) => slackPeople.askerFor(slackId),
   });
+  // Sessions a repo's GitHub Actions workflows start with their OIDC token (workflowRuns.mjs). Its session reports
+  // through the session API, so there is none without it.
+  const workflowRuns = config.sessionApi.host ? createWorkflowRuns({
+    config, store, fleet, projects: () => allProjects(config), verify: createActionsVerifier(),
+    workflowsOf: (project) => readerOf(project.name).workflowSessions(),
+    // Read again as often as the project file (projectFile.mjs): a renamed default branch is followed without a restart.
+    defaultBranchOf: (project) => (project.default ? github : githubFor(project)).defaultBranch({ maxAgeMs: 10 * 60_000 }),
+    consoleLinksOf: (project) => readerOf(project.name).consoleLinks(),
+  }) : null;
   // The relay and the egress proxy need the fleet, which locks a session down and says whether it is.
   const mcpRelay = createMcpRelay({ servers: mcpServers, issuer: access.issuer, fleet, repoOf: (session) => projectFor(config, session).repo ?? null });
   const egressProxy = access.certs ? createEgressProxy({
@@ -671,7 +682,7 @@ export async function createInstallation({ config: loaded, store, provider, trus
     slackMcpLogin,
     config, fleet, orchestrators, settings, events, webhookSwitch, reviewAgents, auth, review: projectReview, userSettings, github, githubUser, homes, databases, tunnel, slack,
     consoleSettings, heldData: createHeldData({ store, fleet, databases, homes }), people, slackPeople, claudeSettings, viewPrefs, attachments, qaRecordings,
-    prChips, members, asks, todos, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, antigravityModels, grokLogin, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
+    prChips, members, asks, todos, dbRestore, githubSetup, reviewerApp: ownReviewer, secrets, appShares, codexModels, grokModels, antigravityModels, grokLogin, workflowRuns, openaiTeamKey: openai.teamCredential, geminiTeamKey: gemini.teamCredential, oidc: access.issuer, mcpServers, provider: { name: provider.name ?? null, words: provider.words ?? null }, appIdentity,
     databaseGate, addedProjects, projectColors, repoSettings, repoTriggers,
     workflowLinks: () => projectReader.workflowLinks(),
     projectAccess,

@@ -1,0 +1,83 @@
+# A caller of a Woodshed session with no issue and no person (docs/reference.md, "A session from a GitHub Actions
+# workflow"): QA of everything in a production deploy, after it. Copy it to .github/workflows/post-deploy-qa.yml on the
+# default branch, list it under workflowSessions in .woodshed/project.yaml, write the prompt it names, and set the
+# repository variable WOODSHED_URL to the console's address (https://…, no trailing slash). No secret is stored.
+name: Post-deploy QA
+on:
+  workflow_run:
+    workflows: [Deploy]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # the job's OIDC token, which the console checks
+  pull-requests: read
+  actions: read # the deploy's earlier runs, to find what this one added
+
+jobs:
+  qa:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Run a Woodshed session and wait for its report
+        env:
+          WOODSHED_URL: ${{ vars.WOODSHED_URL }}
+          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          # The deploy run that started this one; empty on workflow_dispatch.
+          DEPLOY_WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          DEPLOY_NUMBER: ${{ github.event.workflow_run.run_number }}
+          DEPLOY_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          # Tokens go to curl on stdin (-K -), never in its arguments, which others on the runner can read.
+          bearer() { printf 'header = "Authorization: Bearer %s"\n' "$1"; }
+          # A new token for each call: GitHub's last a few minutes, and one token starts one run.
+          token() {
+            bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              | curl -sS --fail-with-body -K - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$WOODSHED_URL" | jq -r .value
+          }
+          # Every commit since the last deploy that succeeded, so a deploy of several merges is tested whole.
+          # On workflow_dispatch, or with no earlier deploy, the one commit.
+          previous=''
+          if [ -n "${DEPLOY_WORKFLOW:-}" ]; then
+            previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$DEPLOY_WORKFLOW/runs?branch=$DEPLOY_BRANCH&status=success&per_page=50" \
+              --jq "[.workflow_runs[] | select(.run_number < $DEPLOY_NUMBER)][0].head_sha // empty")
+          fi
+          commits=$COMMIT
+          if [ -n "$previous" ] && [ "$previous" != "$COMMIT" ]; then
+            commits=$(gh api "repos/$GITHUB_REPOSITORY/compare/$previous...$COMMIT" --jq '.commits[].sha')
+          fi
+          prs=$(for sha in $commits; do gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq '.[].number'; done | jq -s -c unique)
+          body=$(jq -n --arg commit "$COMMIT" --argjson prs "$prs" '{input: {commit: $commit, pullRequests: $prs}}')
+          jwt=$(token)
+          code=$(bearer "$jwt" | curl -sS -K - -o run.json -w '%{http_code}' -X POST "$WOODSHED_URL/api/workflow-runs" \
+            -H 'content-type: application/json' --data "$body")
+          if [ "$code" != 202 ]; then
+            echo "::error::Woodshed did not start a session ($code): $(jq -r '.error // empty' run.json)"
+            exit 1
+          fi
+          id=$(jq -r .id run.json)
+          echo "Session $id started $(jq -r '.url // empty' run.json)"
+          misses=0
+          while :; do
+            sleep "${POLL_SECONDS:-30}"
+            # GitHub not giving a token is a miss like the console not answering: the console refuses the empty one.
+            jwt=$(token) || jwt=''
+            code=$(bearer "$jwt" | curl -sS -K - -o run.json -w '%{http_code}' "$WOODSHED_URL/api/workflow-runs/$id") || code=000
+            if [ "$code" = 200 ]; then
+              misses=0
+              [ "$(jq -r .status run.json)" != done ] || break
+              continue
+            fi
+            # A console restarting answers again within a few minutes.
+            misses=$((misses + 1))
+            if [ "$misses" -ge 10 ]; then echo "::error::Woodshed does not answer for session $id ($code)"; exit 1; fi
+          done
+          {
+            echo "## Woodshed: $(jq -r .conclusion run.json)"
+            jq -r '.report' run.json
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$(jq -r .conclusion run.json)" = success ]

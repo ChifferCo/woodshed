@@ -624,6 +624,72 @@ pull request starts a QA session on its branch. It needs nothing in the repo's C
 
 A label and a review reach the console through its webhooks only, not its poll.
 
+## A session from a GitHub Actions workflow
+
+A workflow can start a session with no issue and no person, such as QA of everything in a deploy, and read what it came
+to. No secret is stored: the job calls the console with its GitHub Actions OIDC token, which the console checks. A
+caller to copy is in [examples/post-deploy-qa.yml](examples/post-deploy-qa.yml), with its
+[prompt](examples/post-deploy-qa.md).
+
+The repo opts in, workflow by workflow, in its project file on the default branch:
+
+```yaml
+workflowSessions:
+  - workflow: .github/workflows/post-deploy-qa.yml
+    events: [workflow_run, workflow_dispatch]
+    prompt: .woodshed/post-deploy-qa.md
+    maxUsd: 10
+    perDay: 5            # default 5
+    whenRunning: refuse  # default; or replace
+    slack: engineering   # default: nothing is posted to Slack
+```
+
+| Field | What it does |
+| --- | --- |
+| `workflow` | The one workflow file that may start it, in `.github/workflows/`. Each file is listed once |
+| `events` | The events whose runs may start it. `pull_request` cannot be listed |
+| `prompt` | The file holding the session's prompt, read from the default branch |
+| `maxUsd` | What one run may spend on Claude, in US dollars: `claude --max-budget-usd` in the session, which checks between turns, so a run can pass it by its last turn |
+| `perDay` | The most runs in any 24 hours, 1 to 100 |
+| `whenRunning` | What a call does while the last run is still going: `refuse` it (409), or `replace` the run |
+| `slack` | The channel this entry's results go to: a name (`engineering`) or an ID. Left out, nothing is posted to Slack |
+
+**The Slack channel.** The console's Slack app has to be in the channel `slack` names: invite it there
+(`/invite @<the app>`). Otherwise Slack refuses the post, the console logs `slack: call refused` with
+`not_in_channel` or `channel_not_found`, and nothing is posted anywhere else; the workflow still gets
+its report. Give a private channel by its ID, from the bottom of its About tab. A name written with its `#` needs
+quotes.
+
+A change to the list takes up to 10 minutes to be read.
+
+**Who may call.** The token must be signed by GitHub, with the console's address as its audience, for this repo, and
+both its `job_workflow_ref` and `workflow_ref` must be the listed file on the default branch: any workflow can get a
+token, one added on a pull request's branch too. So the listed workflow runs its own job: it cannot be a reusable
+workflow that another one calls. Its event must be one the entry lists. One token starts one run.
+
+**The session.** It is the workflow's, not the run's actor's: it shows as `the <file> workflow`, runs on the team's
+Anthropic key, and nobody is assigned to it. It starts on the default branch with databases and an app of its own, as
+a shared session does, and a GitHub token that only reads, so it pushes, comments and merges nothing. `session/workflow.sh`
+runs the prompt, with the workflow's input after it, headless; the session stops once it reports.
+
+**The API.** `<console>` is the console's public address, which GitHub's runners must reach.
+
+| Call | Answers |
+| --- | --- |
+| `POST <console>/api/workflow-runs` with `{"input": {…}}` (a JSON object, at most 2000 characters) | 202 `{id, status, url}` |
+| `GET <console>/api/workflow-runs/<id>` | 200 `{id, status, conclusion, report, costUsd, url}`, `status` `done` once it is over |
+
+Both take `Authorization: Bearer <token>`, from `$ACTIONS_ID_TOKEN_REQUEST_URL&audience=<console>` with
+`permissions: id-token: write`. Only the workflow that started a run reads it. `conclusion` is `success` or `failure` as
+the session judged, or `error` when it gave none: over its budget, stopped, or failed to start. A refusal is
+`{error}`: 401 for the token, 403 for a repo, workflow or event not listed, 409 while a run is going, 429 past
+`perDay`. `url` is null with `consoleLinks: false`.
+
+With the entry's `slack` set, the report also goes to that channel: a line with the result, the cost and the links,
+and the report in its thread. Without `slack` nothing is posted, not even to the channel the pull requests
+go to, and the job summary is the result. A public repo's job summary is public, so the report is scrubbed of the session's secrets
+before it leaves; a prompt that reads anything private should say what not to repeat.
+
 ## Databases
 
 Each of the project file's `databases` is on an engine, a module in `shared/databases/` (`postgres.mjs`, `mongo.mjs`,

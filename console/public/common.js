@@ -135,6 +135,7 @@
   function personText(login) {
     // A Slack asker (asks.mjs) whose name Slack would not give.
     if (!names[login] && String(login).startsWith('slack:')) return 'someone in Slack';
+    if (String(login).startsWith('workflow:')) return `the ${String(login).slice('workflow:'.length)} workflow`;
     return names[login] || `@${login}`;
   }
 
@@ -1280,7 +1281,7 @@
       ['Runs on', !isPrivate(s) && s.plan ? `${personText(s.plan)}'s own Claude plan` : null],
       ['Last activity', activity],
       ['Started', s.startedAt ? [startedBy, ago(s.startedAt)].filter(Boolean).join(', ') : null],
-      ['Assigned to', !isPrivate(s) && s.kind !== 'ask' && !['review', 'qa'].includes(s.trigger) ? (s.assignee ? personText(s.assignee) : 'Nobody') : null],
+      ['Assigned to', !isPrivate(s) && s.kind !== 'ask' && !['review', 'qa', 'workflow'].includes(s.trigger) ? (s.assignee ? personText(s.assignee) : 'Nobody') : null],
       ['Production data', s.taintedAt ? `Since ${ago(s.taintedAt)}` : null],
       ...startedLinks(s, data.sessions ?? []).map(([term, list]) => [term, list.map((x) => x.title).join(', ')]),
     ].filter(([, value]) => value);
